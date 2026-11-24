@@ -1,4 +1,4 @@
-import { BrowserProvider, Contract, Interface, JsonRpcProvider, formatEther } from "ethers";
+import { BrowserProvider, Contract, Interface, JsonRpcProvider, formatEther, isAddress } from "ethers";
 import deployment from "../contracts/TrustEscrow.json";
 
 // ---------------------------------------------------------------------------
@@ -30,7 +30,18 @@ export const STATUS_LABELS = [
   "Annulée",
 ];
 
+export const STATUS_DESCRIPTIONS = [
+  "Le client a déposé les ETH dans le contrat.",
+  "Le freelance a accepté de réaliser la mission.",
+  "Le freelance a remis son travail, le client doit répondre.",
+  "Une partie conteste, l'arbitre tranche.",
+  "Le freelance a reçu le paiement.",
+  "L'arbitre a rendu les fonds au client.",
+  "Le client a repris ses fonds avant acceptation.",
+];
+
 // Comptes publics du nœud Hardhat local (adresses uniquement, jamais de clés).
+// Sert uniquement à afficher un nom lisible dans les journaux, jamais à préremplir un formulaire.
 export const TEST_ACCOUNTS = [
   { name: "Arbitre", address: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" },
   { name: "Alice", address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" },
@@ -44,6 +55,10 @@ export const TEST_ACCOUNTS = [
 
 export function sameAddress(a, b) {
   return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+}
+
+export function isValidAddress(addr) {
+  return typeof addr === "string" && isAddress(addr.trim());
 }
 
 export function shortAddress(addr) {
@@ -67,6 +82,16 @@ export function formatEth(wei) {
 
 export const hasWallet = () => typeof window !== "undefined" && !!window.ethereum;
 export const hasDeployment = () => !!CONTRACT_ADDRESS && ABI.length > 0;
+
+/** Rôles d'une adresse vis-à-vis de l'ensemble des missions. */
+export function rolesFor(account, projects, arbitrator) {
+  if (!account) return { client: false, freelancer: false, arbitrator: false };
+  return {
+    client: projects.some((p) => sameAddress(p.client, account)),
+    freelancer: projects.some((p) => sameAddress(p.freelancer, account)),
+    arbitrator: sameAddress(arbitrator, account),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Portefeuille (MetaMask)
@@ -181,6 +206,8 @@ async function loadEvents() {
 
 /**
  * Envoie une transaction et attend sa confirmation.
+ * Réautorise explicitement le compte actif avant l'envoi : cela évite l'erreur
+ * MetaMask 4100 (« compte non autorisé ») quand le compte sélectionné a changé.
  * @param {string} method  nom de la fonction du contrat
  * @param {Array}  args    arguments
  * @param {bigint} value   ETH à envoyer (wei), optionnel
@@ -188,7 +215,11 @@ async function loadEvents() {
 export async function sendTx(method, args = [], value) {
   if (!hasWallet()) throw new Error("NO_WALLET");
   const provider = new BrowserProvider(window.ethereum);
-  const signer = await provider.getSigner();
+
+  const accounts = await provider.send("eth_requestAccounts", []);
+  if (!accounts || accounts.length === 0) throw new Error("NO_ACCOUNT");
+
+  const signer = await provider.getSigner(accounts[0]);
   const contract = new Contract(CONTRACT_ADDRESS, ABI, signer);
   const overrides = value !== undefined ? { value } : {};
   const tx = await contract[method](...args, overrides);
@@ -196,7 +227,7 @@ export async function sendTx(method, args = [], value) {
 }
 
 // ---------------------------------------------------------------------------
-// Traduction des erreurs du contrat
+// Traduction des erreurs du contrat et du portefeuille
 // ---------------------------------------------------------------------------
 
 const REVERT_MESSAGES = {
@@ -215,15 +246,31 @@ const REVERT_MESSAGES = {
   "Transfer failed": "Rejeté par le contrat : le transfert d'ETH a échoué, rien n'a été modifié.",
 };
 
+function errorCode(err) {
+  return err?.code ?? err?.error?.code ?? err?.info?.error?.code ?? err?.data?.code;
+}
+
 export function explainError(err) {
-  if (err?.message === "NO_WALLET") return "MetaMask n'est pas installé dans ce navigateur.";
-  if (err?.code === "ACTION_REJECTED" || err?.code === 4001) return "Transaction refusée dans MetaMask.";
+  if (!err) return "Transaction impossible.";
+  if (err.message === "NO_WALLET") return "MetaMask n'est pas installé dans ce navigateur.";
+  if (err.message === "NO_ACCOUNT") return "Aucun compte autorisé. Ouvrez MetaMask et connectez un compte.";
+  if (err.message === "WRONG_NETWORK") return "Votre portefeuille n'est pas sur le réseau du contrat.";
+
+  const code = errorCode(err);
+  if (code === 4001 || code === "ACTION_REJECTED") return "Transaction refusée dans MetaMask.";
+  if (code === 4100) {
+    return "MetaMask n'autorise pas ce compte pour cette action. Sélectionnez le bon compte, puis reconnectez le portefeuille.";
+  }
+  if (code === -32603) {
+    return "MetaMask a rencontré une erreur interne. Vérifiez le compte et le réseau sélectionnés, puis réessayez.";
+  }
 
   const haystack = [
     err?.reason,
     err?.revert?.args?.[0],
     err?.shortMessage,
     err?.info?.error?.message,
+    err?.error?.error?.message,
     err?.error?.message,
     err?.data?.message,
     err?.message,
@@ -236,5 +283,5 @@ export function explainError(err) {
   }
   if (/invalid (address|ENS)|bad address/i.test(haystack)) return "Adresse Ethereum invalide.";
   if (/insufficient funds/i.test(haystack)) return "Fonds insuffisants sur ce compte pour payer le montant et le gas.";
-  return `Erreur : ${err?.shortMessage || err?.message || "transaction impossible"}`;
+  return `Erreur : ${err?.shortMessage || err?.error?.message || err?.message || "transaction impossible"}`;
 }

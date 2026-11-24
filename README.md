@@ -1,12 +1,37 @@
 # TrustEscrow
 
-DApp d'escrow (paiement sécurisé) entre **clients** et **freelances** sur Ethereum.
+**DApp d'escrow (paiement sécurisé) entre clients et freelances sur Ethereum.**
+
 Le client dépose les ETH dans un smart contract ; les fonds ne sont libérés que selon les règles codées
 (validation du client, ou décision de l'arbitre en cas de litige).
 
-Projet Blockchain IGL4 2026 : Solidity, Hardhat, React, Ethers.js, MetaMask.
+![Solidity](https://img.shields.io/badge/Solidity-0.8.24-363636?logo=solidity)
+![Hardhat](https://img.shields.io/badge/Hardhat-2.x-f7d94c)
+![React](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=12201c)
+![Ethers.js](https://img.shields.io/badge/Ethers.js-6-2c5b9a)
+![Vite](https://img.shields.io/badge/Vite-5-646cff?logo=vite)
+![MetaMask](https://img.shields.io/badge/MetaMask-extension-f6851b)
 
-## 1. Prérequis et versions utilisées
+> Projet Blockchain IGL4 2026 : Solidity, Hardhat, React, Ethers.js, MetaMask.
+
+## Sommaire
+
+1. [Prérequis et versions](#1-prérequis-et-versions)
+2. [Installation](#2-installation)
+3. [Lancer le projet en local](#3-lancer-le-projet-en-local)
+4. [Tests automatisés](#4-tests-automatisés)
+5. [Conception et diagrammes](#5-conception-et-diagrammes)
+6. [Utilisation de l'application](#6-utilisation-de-lapplication)
+7. [Le contrat en bref](#7-le-contrat-en-bref)
+8. [Sécurité](#8-sécurité)
+9. [Structure du dépôt](#9-structure-du-dépôt)
+10. [Remix (alternative sans Hardhat)](#10-remix-alternative-sans-hardhat)
+11. [Testnet public (optionnel)](#11-testnet-public-optionnel)
+12. [Limites et perspectives](#12-limites-et-perspectives)
+
+---
+
+## 1. Prérequis et versions
 
 | Outil | Version |
 | --- | --- |
@@ -16,6 +41,7 @@ Projet Blockchain IGL4 2026 : Solidity, Hardhat, React, Ethers.js, MetaMask.
 | OpenZeppelin Contracts | 5.x (`ReentrancyGuard`) |
 | Ethers.js | 6.x |
 | React / Vite | 18 / 5 |
+| React Router | 6.x |
 | MetaMask | extension navigateur |
 
 La première compilation télécharge le compilateur Solidity : une connexion internet est nécessaire une seule fois.
@@ -28,10 +54,12 @@ npm install
 npm run frontend:install
 ```
 
-## 3. Lancer le projet en local (3 terminaux)
+## 3. Lancer le projet en local
+
+Trois terminaux :
 
 ```bash
-# Terminal 1 : blockchain locale (garde les 20 comptes de test et leurs clés affichés)
+# Terminal 1 : blockchain locale (affiche les 20 comptes de test et leurs clés)
 npm run node
 
 # Terminal 2 : déployer le contrat (exporte adresse + ABI vers le frontend)
@@ -46,7 +74,7 @@ npm run frontend:dev      # http://localhost:5173
 
 ### Configurer MetaMask
 
-1. Dans l'interface, cliquez sur **Connecter MetaMask** : le réseau *Hardhat Local* (chaîne 31337, RPC `http://127.0.0.1:8545`) est proposé automatiquement.
+1. Dans l'interface, cliquez sur **Connecter le portefeuille** : le réseau *Hardhat Local* (chaîne 31337, RPC `http://127.0.0.1:8545`) est proposé automatiquement.
 2. Importez les comptes de test avec les clés privées affichées par `npm run node` (comptes publics de Hardhat, sans valeur réelle).
    Ne copiez jamais ces clés dans le dépôt.
 
@@ -55,7 +83,9 @@ npm run frontend:dev      # http://localhost:5173
 | #0 | Arbitre (désigné au déploiement) | `0xf39F…2266` |
 | #1 | Alice, client | `0x7099…79C8` |
 | #2 | Bob, freelance | `0x3C44…93BC` |
-| #3 | Charlie, intrus | `0x90F7…b906` |
+| #3 | Charlie, tiers | `0x90F7…b906` |
+
+> Ces adresses sont fournies à titre de configuration locale. L'interface ne les préremplit jamais et n'expose aucun « mode démonstration » : seules les actions autorisées par le rôle réel du compte connecté sont proposées.
 
 ## 4. Tests automatisés
 
@@ -67,7 +97,225 @@ npm run coverage    # couverture de code (optionnel)
 Les tests couvrent chaque règle métier RM01 à RM11, les montants (`changeEtherBalances`), les événements et deux attaques
 simulées par `contracts/mocks/MockActor.sol` : une tentative de réentrance et un destinataire qui refuse les ETH.
 
-## 5. Scénarios de démonstration
+## 5. Conception et diagrammes
+
+### 5.1. Cas d'utilisation
+
+```mermaid
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#dcebe6','primaryBorderColor':'#14584a','primaryTextColor':'#0e4237','lineColor':'#2c5b9a','fontFamily':'Segoe UI, sans-serif'}}}%%
+flowchart LR
+  classDef actor fill:#dcebe6,stroke:#14584a,stroke-width:2px,color:#0e4237
+  classDef usecase fill:#ffffff,stroke:#2c5b9a,stroke-width:1.5px,color:#12201c
+  classDef dispute fill:#f6dcd8,stroke:#a63a2e,stroke-width:1.5px,color:#a63a2e
+
+  subgraph Actors["Acteurs"]
+    C["Client"]:::actor
+    F["Freelance"]:::actor
+    A["Arbitre"]:::actor
+  end
+
+  subgraph System["TrustEscrow"]
+    UC1(["Créer et financer une mission"]):::usecase
+    UC2(["Accepter une mission"]):::usecase
+    UC3(["Soumettre le travail"]):::usecase
+    UC4(["Valider et payer"]):::usecase
+    UC5(["Annuler avant acceptation"]):::usecase
+    UC6(["Ouvrir un litige"]):::dispute
+    UC7(["Trancher un litige"]):::dispute
+    UC8(["Consulter le journal"]):::usecase
+  end
+
+  C --> UC1
+  C --> UC4
+  C --> UC5
+  C --> UC6
+  C --> UC8
+  F --> UC2
+  F --> UC3
+  F --> UC6
+  F --> UC8
+  A --> UC7
+  A --> UC8
+```
+
+Le client finance et valide. Le freelance exécute. L'arbitre n'intervient qu'en cas de litige. Un tiers (comme Charlie)
+n'a aucune action sur une mission dont il n'est pas partie.
+
+### 5.2. Séquence — scénario normal
+
+```mermaid
+%%{init: {'theme':'base','themeVariables':{'actorBkg':'#dcebe6','actorBorder':'#14584a','actorTextColor':'#0e4237','signalColor':'#2c5b9a','signalTextColor':'#12201c','labelBoxBkgColor':'#dde8f6','labelBoxBorderColor':'#2c5b9a','noteBkgColor':'#f6e8d0','noteBorderColor':'#a8650a','fontFamily':'Segoe UI, sans-serif'}}}%%
+sequenceDiagram
+  autonumber
+  actor C as Client (Alice)
+  participant UI as Interface web
+  participant MM as MetaMask
+  participant SC as TrustEscrow
+  actor F as Freelance (Bob)
+
+  C->>UI: Saisit la mission (freelance, montant, description)
+  UI->>MM: eth_sendTransaction (createProject + ETH)
+  MM-->>C: Demande de signature
+  C-->>MM: Signature
+  MM->>SC: createProject(freelancer, description) {value}
+  SC-->>SC: require(...) et dépôt des ETH
+  SC-->>UI: ProjectCreated(id)
+  UI-->>F: La mission apparaît dans son espace
+  F->>UI: Accepte puis soumet la livraison
+  UI->>MM: acceptProject / submitWork
+  MM->>SC: Transactions signées
+  SC-->>UI: ProjectAccepted, WorkSubmitted
+  C->>UI: Valide la livraison
+  UI->>MM: approveWork(id)
+  MM->>SC: approveWork(id)
+  SC-->>F: Transfert des ETH (PaymentReleased)
+```
+
+### 5.3. Séquence — scénario de litige
+
+```mermaid
+%%{init: {'theme':'base','themeVariables':{'actorBkg':'#f6dcd8','actorBorder':'#a63a2e','actorTextColor':'#a63a2e','signalColor':'#a63a2e','signalTextColor':'#12201c','labelBoxBkgColor':'#f6e8d0','labelBoxBorderColor':'#a8650a','noteBkgColor':'#f6e8d0','noteBorderColor':'#a8650a','fontFamily':'Segoe UI, sans-serif'}}}%%
+sequenceDiagram
+  autonumber
+  actor C as Client
+  actor F as Freelance
+  participant SC as TrustEscrow
+  actor A as Arbitre
+
+  Note over C,F: Travail soumis (statut Submitted)
+  C->>SC: raiseDispute(id, motif)
+  SC-->>SC: status = Disputed, disputedBy = client
+  SC-->>F: DisputeRaised(id, client)
+  A->>SC: resolveDispute(id, payFreelancer)
+  alt payFreelancer = true
+    SC-->>F: PaymentReleased (statut Completed)
+  else payFreelancer = false
+    SC-->>C: ProjectRefunded (statut Refunded)
+  end
+```
+
+### 5.4. Machine à états — cycle de vie d'une mission
+
+```mermaid
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#dcebe6','primaryBorderColor':'#14584a','primaryTextColor':'#0e4237','lineColor':'#2c5b9a','fontFamily':'Segoe UI, sans-serif'}}}%%
+stateDiagram-v2
+  direction LR
+  [*] --> Created: createProject + dépôt
+  Created --> Accepted: acceptProject (freelance)
+  Created --> Cancelled: cancelProject (client)
+  Accepted --> Submitted: submitWork (freelance)
+  Submitted --> Completed: approveWork (client)
+  Submitted --> Disputed: raiseDispute (client/freelance)
+  Disputed --> Completed: resolveDispute(true)
+  Disputed --> Refunded: resolveDispute(false)
+  Completed --> [*]
+  Refunded --> [*]
+  Cancelled --> [*]
+
+  classDef terminal fill:#14584a,stroke:#0e4237,color:#ffffff
+  classDef dispute fill:#f6dcd8,stroke:#a63a2e,color:#a63a2e
+  class Completed terminal
+  class Refunded terminal
+  class Cancelled terminal
+  class Disputed dispute
+```
+
+`Completed`, `Refunded` et `Cancelled` sont terminaux : aucune transition n'en repart.
+
+### 5.5. Architecture technique
+
+```mermaid
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#dcebe6','primaryBorderColor':'#14584a','primaryTextColor':'#0e4237','lineColor':'#2c5b9a','fontFamily':'Segoe UI, sans-serif'}}}%%
+flowchart LR
+  classDef ui fill:#dde8f6,stroke:#2c5b9a,color:#12201c
+  classDef wallet fill:#f6e8d0,stroke:#a8650a,color:#a8650a
+  classDef chain fill:#dcebe6,stroke:#14584a,color:#0e4237
+
+  subgraph Browser["Navigateur"]
+    U["React + Vite<br/>pages et composants"]:::ui
+    E["ethers.js<br/>BrowserProvider"]:::ui
+    W["MetaMask<br/>signature"]:::wallet
+    R["ethers.js<br/>JsonRpcProvider (lecture)"]:::ui
+  end
+
+  subgraph Local["Nœud local Hardhat"]
+    N["JSON-RPC :8545"]:::chain
+    S["TrustEscrow.sol"]:::chain
+  end
+
+  U --> E --> W
+  W -->|transactions signées| N
+  U --> R
+  R -->|lecture publique| N
+  N --> S
+  S -->|événements| R
+```
+
+L'écriture passe par MetaMask ; la lecture passe par un `JsonRpcProvider` direct, ce qui permet de consulter les missions
+et le journal même sans portefeuille connecté.
+
+### 5.6. Modèle de données
+
+```mermaid
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#dcebe6','primaryBorderColor':'#14584a','primaryTextColor':'#0e4237','lineColor':'#2c5b9a','fontFamily':'Segoe UI, sans-serif'}}}%%
+classDiagram
+  class Project {
+    +uint256 id
+    +address client
+    +address freelancer
+    +uint256 amount
+    +Status status
+    +string description
+    +string deliveryURI
+    +uint256 createdAt
+    +address disputedBy
+  }
+  class Status {
+    <<enumeration>>
+    Created
+    Accepted
+    Submitted
+    Disputed
+    Completed
+    Refunded
+    Cancelled
+  }
+  class TrustEscrow {
+    +address arbitrator
+    +uint256 projectCounter
+    +createProject()
+    +acceptProject()
+    +cancelProject()
+    +submitWork()
+    +approveWork()
+    +raiseDispute()
+    +resolveDispute()
+  }
+  TrustEscrow "1" o-- "*" Project
+  Project --> Status
+```
+
+## 6. Utilisation de l'application
+
+L'interface s'adapte automatiquement au compte connecté. Il n'y a pas d'onglets par acteur : chaque compte voit
+uniquement son espace et les actions qu'il est réellement autorisé à effectuer.
+
+- **Accueil public** (`/`) : présentation du service, sans donnée de test.
+- **Explorer** (`/explore`) : toutes les missions et le journal, en lecture seule, sans portefeuille.
+- **Tableau de bord** (`/app`) : espace personnel filtré selon le rôle.
+  - section *Client* : créer une mission et suivre les missions financées ;
+  - section *Freelance* : missions désignées, acceptation, soumission ;
+  - section *Arbitrage* : litiges à trancher (uniquement pour l'arbitre) ;
+  - activité récente liée à vos missions.
+- **Détail d'une mission** (`/app/mission/:id`) : cycle de vie complet et actions autorisées.
+
+### Scénarios de démonstration (soutenance)
+
+| Scénario | Étapes |
+| --- | --- |
+| **A. Paiement réussi** | Alice connectée crée une mission de 1 ETH pour Bob. Bob se connecte : la mission apparaît dans « Missions à réaliser », il accepte puis soumet. Alice se reconnecte et valide : Bob reçoit 1 ETH. |
+| **B. Permissions** | Alice crée une mission pour Bob. Charlie se connecte : la mission n'apparaît ni dans son espace client ni dans son espace freelance, et aucune action ne lui est proposée. Le contrat refuserait de toute façon l'appel (`onlyFreelancer`). Pour montrer le rejet on-chain, utilisez `npm run demo` ou Remix. |
+| **C. Litige** | Bob soumet le travail. Alice ouvre un litige depuis la mission. L'arbitre se connecte : le litige apparaît dans « Litiges à trancher » et il peut rembourser le client ou payer le freelance. |
 
 ### En ligne de commande (preuve reproductible)
 
@@ -76,46 +324,7 @@ npm run demo                 # scénarios A, B et C
 SCENARIO=B npm run demo      # un seul scénario (Windows PowerShell : $env:SCENARIO="B"; npm run demo)
 ```
 
-### Dans l'interface (soutenance)
-
-| Scénario | Étapes |
-| --- | --- |
-| **A. Paiement réussi** | Alice (onglet Client) crée une mission de 1 ETH pour Bob, puis Bob (onglet Freelance) accepte et soumet, puis Alice valide : Bob reçoit 1 ETH. |
-| **B. Accès non autorisé** | Alice crée une mission pour Bob. Avec le compte Charlie, activez **Mode test des rejets**, ouvrez l'onglet Freelance et cliquez sur « Accepter la mission » : le contrat rejette (« seul le freelance désigné… »). Essayez aussi un montant de 0 ETH ou Alice comme freelance. |
-| **C. Litige** | Après la soumission de Bob, Alice ouvre un litige. Avec le compte arbitre (onglet Arbitre), cliquez sur « Rembourser le client » : Alice récupère ses ETH. |
-
-L'onglet **Journal** affiche tous les événements émis par le contrat (preuve de traçabilité).
-
-## 6. Utilisation avec Remix (alternative sans Hardhat)
-
-1. Ouvrez https://remix.ethereum.org et copiez `contracts/TrustEscrow.sol` (l'import `@openzeppelin/contracts/...` est résolu automatiquement).
-2. Compilateur 0.8.24, environnement **Remix VM**.
-3. Déployez `TrustEscrow` avec, comme argument du constructeur, l'adresse du premier compte (l'arbitre).
-4. Utilisez la liste « Account » pour jouer Alice, Bob et Charlie ; renseignez « Value » en ETH pour `createProject`.
-
-## 7. Structure du dépôt
-
-```
-TrustEscrow/
-├── contracts/
-│   ├── TrustEscrow.sol          contrat principal
-│   └── mocks/MockActor.sol      contrat de test (réentrance, refus d'ETH)
-├── tests/TrustEscrow.test.js    tests Hardhat / Chai
-├── scripts/
-│   ├── deploy.js                déploiement + export ABI vers le frontend
-│   └── demo.js                  scénarios A, B, C en ligne de commande
-├── frontend/                    React + Vite + Ethers.js
-│   └── src/
-│       ├── services/blockchain.js   MetaMask, lecture/écriture, erreurs traduites
-│       ├── components/              Navbar, ProjectCard, StatusBadge, Lifecycle, EventLog, Toast
-│       ├── pages/                   Home, ClientDashboard, FreelancerDashboard, AdminDashboard
-│       └── contracts/TrustEscrow.json  adresse + ABI (généré par deploy.js)
-├── docs/                        diagrammes et rapport (à compléter)
-├── hardhat.config.js
-└── .env.example                 variables Sepolia (optionnel)
-```
-
-## 8. Le contrat en bref
+## 7. Le contrat en bref
 
 Machine à états : `Created → Accepted → Submitted → Completed`, avec les sorties `Cancelled` (avant acceptation),
 `Disputed → Completed | Refunded`. `Completed`, `Refunded` et `Cancelled` sont terminaux.
@@ -151,7 +360,7 @@ Machine à états : `Created → Accepted → Submitted → Completed`, avec les
 
 Ajout au cahier des charges : l'arbitre ne peut pas être client ni freelance d'une mission (conflit d'intérêts).
 
-## 9. Sécurité
+## 8. Sécurité
 
 - Pattern **Checks-Effects-Interactions** : l'état est modifié avant tout transfert d'ETH.
 - `ReentrancyGuard` (OpenZeppelin) sur les fonctions qui envoient des ETH.
@@ -159,16 +368,57 @@ Ajout au cahier des charges : l'arbitre ne peut pas être client ni freelance d'
 - Aucune donnée personnelle ni fichier sur la chaîne : seulement une description courte et une référence de livraison (`deliveryURI`).
 - Comptes et fonds de test uniquement. Le fichier `.env` est ignoré par Git.
 
-## 10. Limites du prototype
+## 9. Structure du dépôt
 
-- L'arbitre est une adresse unique fixée au déploiement : la résolution des litiges est centralisée et il faut lui faire confiance.
-- Le contrat ne peut pas juger la qualité du travail ; il applique des règles, il ne vérifie pas la vérité de la livraison.
-- Un client silencieux peut bloquer un freelance : il n'y a pas de délai de validation automatique (amélioration possible : paiement après un délai).
-- Si l'adresse d'un freelance est un contrat qui refuse les ETH, le paiement échoue ; il reste le litige pour débloquer les fonds.
-- Frais de gas à chaque opération ; description et motifs de litige visibles publiquement.
-- Une adresse mal saisie à la création désigne un mauvais freelance : le client peut seulement annuler avant acceptation.
+```
+TrustEscrow/
+├── contracts/
+│   ├── TrustEscrow.sol          contrat principal
+│   └── mocks/MockActor.sol      contrat de test (réentrance, refus d'ETH)
+├── tests/TrustEscrow.test.js    tests Hardhat / Chai
+├── scripts/
+│   ├── deploy.js                déploiement + export ABI vers le frontend
+│   └── demo.js                  scénarios A, B, C en ligne de commande
+├── frontend/                    React + Vite + Ethers.js + React Router
+│   └── src/
+│       ├── services/blockchain.js   MetaMask, lecture/écriture, erreurs traduites
+│       ├── components/              Navbar, ProjectCard, StatusBadge, Lifecycle, EventLog, Toast,
+│       │                            NewMissionForm, ConnectPrompt
+│       ├── pages/                   Landing, Explore, Dashboard, MissionDetail
+│       └── contracts/TrustEscrow.json  adresse + ABI (généré par deploy.js)
+├── docs/                        diagrammes et documentation détaillée
+├── hardhat.config.js
+└── .env.example                 variables Sepolia (optionnel)
+```
+
+## 10. Remix (alternative sans Hardhat)
+
+1. Ouvrez https://remix.ethereum.org et copiez `contracts/TrustEscrow.sol` (l'import `@openzeppelin/contracts/...` est résolu automatiquement).
+2. Compilateur 0.8.24, environnement **Remix VM**.
+3. Déployez `TrustEscrow` avec, comme argument du constructeur, l'adresse du premier compte (l'arbitre).
+4. Utilisez la liste « Account » pour jouer Alice, Bob et Charlie ; renseignez « Value » en ETH pour `createProject`.
 
 ## 11. Testnet public (optionnel)
 
 Copiez `.env.example` vers `.env`, renseignez `SEPOLIA_RPC_URL` et la clé d'un compte de test dédié, puis `npm run deploy:sepolia`.
 Pour le frontend, définissez `VITE_RPC_URL` avec la même URL RPC.
+
+## 12. Limites et perspectives
+
+- L'arbitre est une adresse unique fixée au déploiement : la résolution des litiges est centralisée et il faut lui faire confiance.
+- Le contrat ne peut pas juger la qualité du travail ; il applique des règles, il ne vérifie pas la vérité de la livraison.
+- Un client silencieux peut bloquer un freelance : il n'y a pas de délai de validation automatique.
+- Si l'adresse d'un freelance est un contrat qui refuse les ETH, le paiement échoue ; il reste le litige pour débloquer les fonds.
+- Frais de gas à chaque opération ; description et motifs de litige visibles publiquement.
+- Une adresse mal saisie à la création désigne un mauvais freelance : le client peut seulement annuler avant acceptation.
+
+Améliorations possibles (hors périmètre de ce prototype) :
+
+- **Délai de validation automatique** : libération des fonds au freelance après une échéance si le client reste silencieux.
+- **Jalons (milestones)** : plusieurs paiements pour une même mission.
+- **Paiements en stablecoin** (ERC-20, ex. USDC) en plus de l'ETH.
+- **Arbitrage décentralisé** : plusieurs arbitres, staking et appel des décisions.
+- **Preuves de litige** : hash IPFS des échanges joints à la mission.
+- **Métadonnées et indexation** : indexeur (The Graph) et abonnements aux événements pour des mises à jour temps réel.
+
+Voir `docs/README.md` pour la documentation détaillée et les diagrammes.

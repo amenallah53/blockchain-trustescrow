@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { STATUS, formatEth, labelFor, sameAddress } from "../services/blockchain.js";
 import StatusBadge from "./StatusBadge.jsx";
 import Lifecycle from "./Lifecycle.jsx";
@@ -18,19 +19,19 @@ function Party({ title, address, account }) {
 }
 
 /**
- * Carte d'une mission. Les boutons affichés dépendent du rôle du compte connecté
- * et de l'état de la mission. En "mode test des rejets", toutes les actions sont
- * proposées pour démontrer que c'est bien le contrat qui refuse les opérations interdites.
+ * Carte d'une mission. Les actions affichées dépendent uniquement du rôle réel
+ * du compte connecté et de l'état de la mission : un tiers ne voit aucune action.
+ * `readOnly` force un affichage de consultation (page publique Explorer).
  */
-export default function ProjectCard({ project, account, arbitrator, demoMode, busy, onAction }) {
-  const [uri, setUri] = useState("ipfs://QmLivrableDemo");
-  const [reason, setReason] = useState("Le livrable ne correspond pas à la description");
+export default function ProjectCard({ project, account, arbitrator, busy, onAction, readOnly = false, showDetailLink = true }) {
+  const [uri, setUri] = useState("");
+  const [reason, setReason] = useState("");
 
   const { id, status } = project;
   const isClient = sameAddress(project.client, account);
   const isFreelancer = sameAddress(project.freelancer, account);
   const isArbitrator = sameAddress(arbitrator, account);
-  const can = (allowed) => !!account && (demoMode || allowed);
+  const can = (allowed) => !readOnly && !!account && allowed;
 
   const showAccept = can(isFreelancer && status === STATUS.Created);
   const showCancel = can(isClient && status === STATUS.Created);
@@ -49,6 +50,11 @@ export default function ProjectCard({ project, account, arbitrator, demoMode, bu
           <h3 id={`project-${id}`} className="card-title">
             Mission {id} : {project.description}
           </h3>
+          {showDetailLink && (
+            <Link className="card-detail-link" to={`/app/mission/${id}`}>
+              Voir le détail
+            </Link>
+          )}
         </div>
         <StatusBadge status={status} />
       </header>
@@ -83,13 +89,23 @@ export default function ProjectCard({ project, account, arbitrator, demoMode, bu
           {showSubmit && (
             <label className="field-inline">
               <span>Référence de la livraison</span>
-              <input value={uri} onChange={(e) => setUri(e.target.value)} placeholder="ipfs://… ou https://…" />
+              <input
+                value={uri}
+                onChange={(e) => setUri(e.target.value)}
+                placeholder="ipfs://… ou https://…"
+                autoComplete="off"
+              />
             </label>
           )}
           {showDispute && (
             <label className="field-inline">
               <span>Motif du litige</span>
-              <input value={reason} onChange={(e) => setReason(e.target.value)} />
+              <input
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Décrivez brièvement le désaccord"
+                autoComplete="off"
+              />
             </label>
           )}
 
@@ -105,7 +121,12 @@ export default function ProjectCard({ project, account, arbitrator, demoMode, bu
               </button>
             )}
             {showSubmit && (
-              <button className="btn btn-primary" disabled={disabled} onClick={() => onAction("submitWork", [id, uri], "Soumission du travail")}>
+              <button
+                className="btn btn-primary"
+                disabled={disabled || !uri.trim()}
+                title={!uri.trim() ? "Renseignez une référence de livraison" : undefined}
+                onClick={() => onAction("submitWork", [id, uri.trim()], "Soumission du travail")}
+              >
                 Soumettre le travail
               </button>
             )}
@@ -115,7 +136,12 @@ export default function ProjectCard({ project, account, arbitrator, demoMode, bu
               </button>
             )}
             {showDispute && (
-              <button className="btn btn-danger" disabled={disabled} onClick={() => onAction("raiseDispute", [id, reason], "Ouverture du litige")}>
+              <button
+                className="btn btn-danger"
+                disabled={disabled || !reason.trim()}
+                title={!reason.trim() ? "Renseignez un motif de litige" : undefined}
+                onClick={() => onAction("raiseDispute", [id, reason.trim()], "Ouverture du litige")}
+              >
                 Ouvrir un litige
               </button>
             )}

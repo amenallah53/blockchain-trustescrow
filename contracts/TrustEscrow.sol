@@ -13,18 +13,40 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
  *   Created   --acceptProject-->  Accepted
  *   Created   --cancelProject-->  Cancelled   (remboursement du client)
  *   Accepted  --submitWork----->  Submitted
+ *   Accepted  --raiseDispute--->  Disputed    (client, après SUBMISSION_TIMEOUT)
  *   Submitted --approveWork---->  Completed   (paiement du freelance)
+ *   Submitted --claimPayment--->  Completed   (freelance, après APPROVAL_TIMEOUT)
  *   Submitted --raiseDispute--->  Disputed
  *   Disputed  --resolveDispute->  Completed   (paiement du freelance)
  *                              or Refunded    (remboursement du client)
  *
  * Completed, Refunded et Cancelled sont des états terminaux (RM10).
  *
+ * Les deux délais (RM12, RM13) évitent qu'une partie silencieuse ne bloque
+ * définitivement les fonds : le client peut ouvrir un litige si le freelance
+ * accepte sans jamais soumettre, et le freelance peut réclamer le paiement si
+ * le client ne valide pas après la soumission.
+ *
  * Hors chaîne : la livraison (fichier, dépôt Git...) n'est jamais stockée
  * sur la blockchain, seulement une référence (`deliveryURI`).
  * Aucune donnée personnelle ne doit être inscrite dans `description`.
  */
 contract TrustEscrow is ReentrancyGuard {
+    // ------------------------------------------------------------------
+    // Constantes
+    // ------------------------------------------------------------------
+
+    /// @notice Délai laissé au freelance pour soumettre après acceptation.
+    uint256 public constant SUBMISSION_TIMEOUT = 7 days;
+
+    /// @notice Délai laissé au client pour valider après soumission.
+    uint256 public constant APPROVAL_TIMEOUT = 7 days;
+
+    /// @notice Bornes des chaînes stockées (évite le gas griefing / bloat).
+    uint256 public constant MAX_DESCRIPTION_LENGTH = 280;
+    uint256 public constant MAX_URI_LENGTH = 512;
+    uint256 public constant MAX_REASON_LENGTH = 280;
+
     // ------------------------------------------------------------------
     // Types
     // ------------------------------------------------------------------
@@ -48,6 +70,8 @@ contract TrustEscrow is ReentrancyGuard {
         string description;
         string deliveryURI;
         uint256 createdAt;
+        uint256 acceptedAt; // date d'acceptation (0 si non acceptée)
+        uint256 submittedAt; // date de soumission (0 si non soumise)
         address disputedBy; // adresse qui a ouvert le litige (0x0 sinon)
     }
 
@@ -60,6 +84,11 @@ contract TrustEscrow is ReentrancyGuard {
 
     /// @notice Nombre de missions créées (les ids commencent à 1).
     uint256 public projectCounter;
+
+    /// @notice Somme des ETH réellement déposés pour les missions en cours.
+    /// @dev Comptabilité interne : reste juste même si des ETH sont forcés
+    ///      dans le contrat (selfdestruct, coinbase...).
+    uint256 public totalEscrowed;
 
     mapping(uint256 => Project) private projects;
     mapping(address => uint256[]) private clientProjectIds;
@@ -81,6 +110,7 @@ contract TrustEscrow is ReentrancyGuard {
     event DisputeRaised(uint256 indexed id, address indexed by, string reason);
     event DisputeResolved(uint256 indexed id, address indexed arbitrator, bool freelancerPaid);
     event PaymentReleased(uint256 indexed id, address indexed freelancer, uint256 amount);
+    event PaymentClaimed(uint256 indexed id, address indexed freelancer, uint256 amount);
     event ProjectRefunded(uint256 indexed id, address indexed client, uint256 amount);
     event ProjectCancelled(uint256 indexed id, address indexed client, uint256 amount);
 
@@ -144,10 +174,12 @@ contract TrustEscrow is ReentrancyGuard {
         require(_freelancer != address(0), "Invalid freelancer address");
         require(_freelancer != msg.sender, "Client cannot be freelancer");
         require(bytes(_description).length > 0, "Description required");
+        require(bytes(_description).length <= MAX_DESCRIPTION_LENGTH, "Description too long");
         // Conflit d'intérêts : l'arbitre ne peut pas être partie à la mission.
         require(msg.sender != arbitrator && _freelancer != arbitrator, "Arbitrator cannot be a party");
 
         id = ++projectCounter;
+        totalEscrowed += msg.value;
 
         projects[id] = Project({
             id: id,
@@ -158,6 +190,8 @@ contract TrustEscrow is ReentrancyGuard {
             description: _description,
             deliveryURI: "",
             createdAt: block.timestamp,
+            acceptedAt: 0,
+            submittedAt: 0,
             disputedBy: address(0)
         });
 
@@ -175,6 +209,7 @@ contract TrustEscrow is ReentrancyGuard {
         inStatus(_id, Status.Created)
     {
         projects[_id].status = Status.Accepted;
+        projects[_id].acceptedAt = block.timestamp;
         emit ProjectAccepted(_id, msg.sender);
     }
 
@@ -189,6 +224,7 @@ contract TrustEscrow is ReentrancyGuard {
         Project storage p = projects[_id];
         // Checks-Effects-Interactions : état modifié AVANT le transfert.
         p.status = Status.Cancelled;
+        totalEscrowed -= p.amount;
         emit ProjectCancelled(_id, p.client, p.amount);
         _transfer(p.client, p.amount);
     }
@@ -201,8 +237,10 @@ contract TrustEscrow is ReentrancyGuard {
         inStatus(_id, Status.Accepted)
     {
         require(bytes(_deliveryURI).length > 0, "Delivery URI required");
+        require(bytes(_deliveryURI).length <= MAX_URI_LENGTH, "Delivery URI too long");
         projects[_id].deliveryURI = _deliveryURI;
         projects[_id].status = Status.Submitted;
+        projects[_id].submittedAt = block.timestamp;
         emit WorkSubmitted(_id, msg.sender, _deliveryURI);
     }
 
@@ -216,18 +254,56 @@ contract TrustEscrow is ReentrancyGuard {
     {
         Project storage p = projects[_id];
         p.status = Status.Completed; // effet avant interaction
+        totalEscrowed -= p.amount;
         emit PaymentReleased(_id, p.freelancer, p.amount);
         _transfer(p.freelancer, p.amount);
     }
 
-    /// @notice Le client ou le freelance ouvre un litige sur un travail soumis (RM08).
-    function raiseDispute(uint256 _id, string calldata _reason)
+    /// @notice Le freelance réclame le paiement si le client reste silencieux
+    ///         après APPROVAL_TIMEOUT (RM13).
+    function claimPayment(uint256 _id)
         external
+        nonReentrant
         projectExists(_id)
+        onlyFreelancer(_id)
         inStatus(_id, Status.Submitted)
     {
         Project storage p = projects[_id];
-        require(msg.sender == p.client || msg.sender == p.freelancer, "Only a party can dispute");
+        require(block.timestamp >= p.submittedAt + APPROVAL_TIMEOUT, "Approval timeout not reached");
+
+        p.status = Status.Completed;
+        totalEscrowed -= p.amount;
+        emit PaymentClaimed(_id, p.freelancer, p.amount);
+        _transfer(p.freelancer, p.amount);
+    }
+
+    /**
+     * @notice Ouvre un litige (RM08, RM12).
+     *
+     * - Après soumission (`Submitted`) : le client ou le freelance peut ouvrir
+     *   un litige.
+     * - Après acceptation (`Accepted`) : seul le client peut ouvrir un litige,
+     *   et uniquement après SUBMISSION_TIMEOUT, si le freelance n'a jamais
+     *   soumis. Cela évite qu'un freelance silencieux ne bloque les fonds.
+     */
+    function raiseDispute(uint256 _id, string calldata _reason)
+        external
+        projectExists(_id)
+    {
+        Project storage p = projects[_id];
+
+        if (p.status == Status.Accepted) {
+            require(msg.sender == p.client, "Only client can dispute before submission");
+            require(block.timestamp >= p.acceptedAt + SUBMISSION_TIMEOUT, "Submission timeout not reached");
+        } else if (p.status == Status.Submitted) {
+            require(msg.sender == p.client || msg.sender == p.freelancer, "Only a party can dispute");
+        } else {
+            revert("Invalid status");
+        }
+
+        require(bytes(_reason).length > 0, "Reason required");
+        require(bytes(_reason).length <= MAX_REASON_LENGTH, "Reason too long");
+
         p.status = Status.Disputed;
         p.disputedBy = msg.sender;
         emit DisputeRaised(_id, msg.sender, _reason);
@@ -246,6 +322,7 @@ contract TrustEscrow is ReentrancyGuard {
         inStatus(_id, Status.Disputed)
     {
         Project storage p = projects[_id];
+        totalEscrowed -= p.amount;
         emit DisputeResolved(_id, msg.sender, _payFreelancer);
 
         if (_payFreelancer) {
@@ -275,9 +352,14 @@ contract TrustEscrow is ReentrancyGuard {
         return freelancerProjectIds[_freelancer];
     }
 
-    /// @notice Total des ETH actuellement bloqués dans le contrat.
+    /// @notice Total des ETH réellement déposés pour les missions en cours.
     function totalLocked() external view returns (uint256) {
-        return address(this).balance;
+        return totalEscrowed;
+    }
+
+    /// @notice Délais configurés, exposés pour l'interface.
+    function getTimeouts() external pure returns (uint256 submission, uint256 approval) {
+        return (SUBMISSION_TIMEOUT, APPROVAL_TIMEOUT);
     }
 
     // ------------------------------------------------------------------

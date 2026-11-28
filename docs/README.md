@@ -27,6 +27,7 @@ flowchart LR
     UC6(["Ouvrir un litige"]):::dispute
     UC7(["Trancher un litige"]):::dispute
     UC8(["Consulter le journal"]):::usecase
+    UC9(["Réclamer le paiement après délai"]):::usecase
   end
 
   C --> UC1
@@ -38,6 +39,7 @@ flowchart LR
   F --> UC3
   F --> UC6
   F --> UC8
+  F --> UC9
   A --> UC7
   A --> UC8
 ```
@@ -70,10 +72,17 @@ sequenceDiagram
   UI->>MM: acceptProject / submitWork
   MM->>SC: Transactions signées
   SC-->>UI: ProjectAccepted, WorkSubmitted
-  C->>UI: Valide la livraison
-  UI->>MM: approveWork(id)
-  MM->>SC: approveWork(id)
-  SC-->>F: Transfert des ETH (PaymentReleased)
+  alt Le client valide sous 7 jours
+    C->>UI: Valide la livraison
+    UI->>MM: approveWork(id)
+    MM->>SC: approveWork(id)
+    SC-->>F: Transfert des ETH (PaymentReleased)
+  else Client silencieux après 7 jours
+    F->>UI: Réclame le paiement
+    UI->>MM: claimPayment(id)
+    MM->>SC: claimPayment(id)
+    SC-->>F: Transfert des ETH (PaymentClaimed)
+  end
 ```
 
 ## 3. Séquence — scénario de litige
@@ -87,7 +96,7 @@ sequenceDiagram
   participant SC as TrustEscrow
   actor A as Arbitre
 
-  Note over C,F: Travail soumis (statut Submitted)
+  Note over C,F: Travail soumis, ou mission acceptée depuis plus de 7 jours sans soumission
   C->>SC: raiseDispute(id, motif)
   SC-->>SC: status = Disputed, disputedBy = client
   SC-->>F: DisputeRaised(id, client)
@@ -109,7 +118,8 @@ stateDiagram-v2
   Created --> Accepted: acceptProject (freelance)
   Created --> Cancelled: cancelProject (client)
   Accepted --> Submitted: submitWork (freelance)
-  Submitted --> Completed: approveWork (client)
+  Accepted --> Disputed: raiseDispute (client, après 7 j sans soumission)
+  Submitted --> Completed: approveWork (client) ou claimPayment (freelance, après 7 j)
   Submitted --> Disputed: raiseDispute (client/freelance)
   Disputed --> Completed: resolveDispute(true)
   Disputed --> Refunded: resolveDispute(false)
@@ -183,6 +193,8 @@ classDiagram
     +string description
     +string deliveryURI
     +uint256 createdAt
+    +uint256 acceptedAt
+    +uint256 submittedAt
     +address disputedBy
   }
   class Status {
@@ -198,13 +210,16 @@ classDiagram
   class TrustEscrow {
     +address arbitrator
     +uint256 projectCounter
+    +uint256 totalEscrowed
     +createProject()
     +acceptProject()
     +cancelProject()
     +submitWork()
     +approveWork()
+    +claimPayment()
     +raiseDispute()
     +resolveDispute()
+    +getTimeouts()
   }
   TrustEscrow "1" o-- "*" Project
   Project --> Status
@@ -212,7 +227,9 @@ classDiagram
 
 ## 7. Fichiers de conception
 
-- `contracts/TrustEscrow.sol` — implémentation de la machine à états et des permissions.
-- `tests/TrustEscrow.test.js` — validation de chaque règle métier RM01 à RM11.
+- `contracts/TrustEscrow.sol` — implémentation de la machine à états, des permissions, des délais et de la comptabilité.
+- `tests/TrustEscrow.test.js` — validation de chaque règle métier RM01 à RM13 et des cas limites.
 - `frontend/src/services/blockchain.js` — connexion portefeuille, lecture/écriture, traduction des erreurs.
+- `frontend/src/hooks/` — `useWallet`, `useEscrowData`, `useTransaction`, `useToast`.
 - `frontend/src/pages/` — Landing, Explore, Dashboard (adaptatif selon le rôle), MissionDetail.
+- `frontend/src/components/ProjectDetails.jsx` — détails on-chain d'une mission ; `ContractInfo.jsx` — adresse, réseau et fonds bloqués.

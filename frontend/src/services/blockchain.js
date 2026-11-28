@@ -9,6 +9,7 @@ export const CONTRACT_ADDRESS = deployment.address;
 export const EXPECTED_CHAIN_ID = deployment.chainId;
 export const ABI = deployment.abi;
 export const RPC_URL = import.meta.env.VITE_RPC_URL || "http://127.0.0.1:8545";
+export const CHAIN_LABEL = EXPECTED_CHAIN_ID === 31337 ? "Hardhat Local" : `Chain ${EXPECTED_CHAIN_ID}`;
 
 export const STATUS = {
   Created: 0,
@@ -78,6 +79,15 @@ export function labelFor(addr) {
 export function formatEth(wei) {
   const n = Number(formatEther(wei));
   return n.toLocaleString("fr-FR", { maximumFractionDigits: 6 });
+}
+
+export function formatDate(timestamp) {
+  const seconds = Number(timestamp);
+  if (!seconds) return "—";
+  return new Date(seconds * 1000).toLocaleString("fr-FR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }
 
 export const hasWallet = () => typeof window !== "undefined" && !!window.ethereum;
@@ -169,17 +179,34 @@ function normalizeProject(p) {
     description: p.description,
     deliveryURI: p.deliveryURI,
     createdAt: Number(p.createdAt),
+    acceptedAt: Number(p.acceptedAt),
+    submittedAt: Number(p.submittedAt),
     disputedBy: p.disputedBy,
   };
 }
 
 export async function loadAll() {
   const c = readContract();
-  const [counter, arbitrator, locked] = await Promise.all([c.projectCounter(), c.arbitrator(), c.totalLocked()]);
+  const [counter, arbitrator, locked, timeouts, block] = await Promise.all([
+    c.projectCounter(),
+    c.arbitrator(),
+    c.totalLocked(),
+    c.getTimeouts(),
+    readProvider.getBlock("latest"),
+  ]);
+  const [submissionTimeout, approvalTimeout] = timeouts;
   const ids = Array.from({ length: Number(counter) }, (_, i) => i + 1);
   const projects = await Promise.all(ids.map(async (id) => normalizeProject(await c.getProject(id))));
   const events = await loadEvents();
-  return { projects: projects.reverse(), arbitrator, locked, events };
+  return {
+    projects: projects.reverse(),
+    arbitrator,
+    locked,
+    submissionTimeout: Number(submissionTimeout),
+    approvalTimeout: Number(approvalTimeout),
+    now: Number(block?.timestamp ?? Math.floor(Date.now() / 1000)),
+    events,
+  };
 }
 
 async function loadEvents() {
@@ -235,13 +262,20 @@ const REVERT_MESSAGES = {
   "Only client": "Rejeté par le contrat : seul le client de la mission peut effectuer cette action.",
   "Only arbitrator": "Rejeté par le contrat : seul l'arbitre peut trancher un litige.",
   "Only a party can dispute": "Rejeté par le contrat : seuls le client ou le freelance peuvent ouvrir un litige.",
+  "Only client can dispute before submission": "Rejeté par le contrat : seul le client peut ouvrir un litige avant la soumission.",
+  "Submission timeout not reached": "Rejeté par le contrat : le délai de soumission n'est pas encore écoulé.",
+  "Approval timeout not reached": "Rejeté par le contrat : le délai de validation n'est pas encore écoulé.",
   "Invalid status": "Rejeté par le contrat : la mission n'est pas dans le bon état pour cette action.",
   "Project does not exist": "Rejeté par le contrat : cette mission n'existe pas.",
   "Amount must be greater than 0": "Rejeté par le contrat : le montant doit être supérieur à zéro.",
   "Client cannot be freelancer": "Rejeté par le contrat : le client ne peut pas être son propre freelance.",
   "Invalid freelancer address": "Rejeté par le contrat : l'adresse du freelance est invalide.",
   "Description required": "Rejeté par le contrat : la description est obligatoire.",
+  "Description too long": "Rejeté par le contrat : la description est trop longue (280 caractères maximum).",
   "Delivery URI required": "Rejeté par le contrat : la référence de livraison est obligatoire.",
+  "Delivery URI too long": "Rejeté par le contrat : la référence de livraison est trop longue (512 caractères maximum).",
+  "Reason required": "Rejeté par le contrat : le motif du litige est obligatoire.",
+  "Reason too long": "Rejeté par le contrat : le motif du litige est trop long (280 caractères maximum).",
   "Arbitrator cannot be a party": "Rejeté par le contrat : l'arbitre ne peut pas être client ni freelance.",
   "Transfer failed": "Rejeté par le contrat : le transfert d'ETH a échoué, rien n'a été modifié.",
 };

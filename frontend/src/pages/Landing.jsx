@@ -25,6 +25,10 @@ const GUARANTEES = [
   { title: "Permissions on-chain", text: "Seuls le client, le freelance désigné et l'arbitre peuvent agir sur une mission." },
   { title: "Non dépositaire", text: "Aucun intermédiaire ne détient vos clés ; chaque action est signée dans votre portefeuille." },
   { title: "Traçable", text: "Chaque opération émet un événement consultable publiquement." },
+  {
+    title: "Périmètre maîtrisé",
+    text: "Le contrat ne gère que des ETH natifs : ni token, ni NFT, donc moins de dépendances et de surface d'attaque.",
+  },
 ];
 
 export default function Landing({ data, wallet, onConnect }) {

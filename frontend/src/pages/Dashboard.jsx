@@ -4,6 +4,7 @@ import { STATUS, formatEth, sameAddress } from "../services/blockchain.js";
 import ProjectCard from "../components/ProjectCard.jsx";
 import NewMissionForm from "../components/NewMissionForm.jsx";
 import EventLog from "../components/EventLog.jsx";
+import ContractInfo from "../components/ContractInfo.jsx";
 import ConnectPrompt from "../components/ConnectPrompt.jsx";
 
 const OPEN_STATUSES = [STATUS.Created, STATUS.Accepted, STATUS.Submitted, STATUS.Disputed];
@@ -32,13 +33,17 @@ export default function Dashboard({ data, wallet, roles, busy, onAction, onCreat
   const disputes = data.projects.filter((p) => p.status === STATUS.Disputed);
   const clientLocked = myClient.filter((p) => OPEN_STATUSES.includes(p.status));
   const freelanceOpen = myFreelance.filter((p) => OPEN_STATUSES.includes(p.status));
-  const formOpen = showForm || myClient.length === 0;
+  const canCreate = !roles.arbitrator;
+  const formOpen = canCreate && (showForm || myClient.length === 0);
 
   const cardProps = {
     account: wallet.account,
     arbitrator: data.arbitrator,
     busy,
     onAction,
+    submissionTimeout: data.submissionTimeout,
+    approvalTimeout: data.approvalTimeout,
+    now: data.now,
   };
 
   return (
@@ -72,24 +77,26 @@ export default function Dashboard({ data, wallet, roles, busy, onAction, onCreat
         )}
       </section>
 
-      <section className="panel" aria-labelledby="new-title">
-        <div className="panel-head">
-          <div>
-            <h2 id="new-title">Créer une mission</h2>
-            <p className="panel-sub">Le montant est déposé dans le contrat dès la création. Vous le récupérez si le freelance n'a pas accepté.</p>
+      {canCreate && (
+        <section className="panel" aria-labelledby="new-title">
+          <div className="panel-head">
+            <div>
+              <h2 id="new-title">Créer une mission</h2>
+              <p className="panel-sub">Le montant est déposé dans le contrat dès la création. Vous le récupérez si le freelance n'a pas accepté.</p>
+            </div>
+            {!formOpen && (
+              <button className="btn btn-ghost" onClick={() => setShowForm(true)}>
+                Nouvelle mission
+              </button>
+            )}
           </div>
-          {!formOpen && (
-            <button className="btn btn-ghost" onClick={() => setShowForm(true)}>
-              Nouvelle mission
-            </button>
+          {formOpen ? (
+            <NewMissionForm onCreate={onCreate} busy={busy} />
+          ) : (
+            <p className="empty">Cliquez sur « Nouvelle mission » pour déposer un nouveau paiement.</p>
           )}
-        </div>
-        {formOpen ? (
-          <NewMissionForm onCreate={onCreate} busy={busy} />
-        ) : (
-          <p className="empty">Cliquez sur « Nouvelle mission » pour déposer un nouveau paiement.</p>
-        )}
-      </section>
+        </section>
+      )}
 
       <section aria-labelledby="client-title">
         <h2 id="client-title" className="section-title">
@@ -150,6 +157,8 @@ export default function Dashboard({ data, wallet, roles, busy, onAction, onCreat
         </div>
         <EventLog events={myEvents} limit={8} />
       </section>
+
+      <ContractInfo arbitrator={data.arbitrator} locked={data.locked} />
     </main>
   );
 }

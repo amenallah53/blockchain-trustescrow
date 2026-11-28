@@ -3,7 +3,11 @@
 **DApp d'escrow (paiement sécurisé) entre clients et freelances sur Ethereum.**
 
 Le client dépose les ETH dans un smart contract ; les fonds ne sont libérés que selon les règles codées
-(validation du client, ou décision de l'arbitre en cas de litige).
+(validation du client, réclamation du freelance après le délai de validation, ou décision de l'arbitre en cas de litige).
+
+> **Périmètre** : le contrat gère uniquement des ETH natifs. Aucun token ERC-20 ni NFT n'est nécessaire : le cahier des
+> charges autorise explicitement à ne pas les utiliser lorsque le sujet ne les justifie pas. Ce choix réduit les
+> dépendances et la surface d'attaque.
 
 ![Solidity](https://img.shields.io/badge/Solidity-0.8.24-363636?logo=solidity)
 ![Hardhat](https://img.shields.io/badge/Hardhat-2.x-f7d94c)
@@ -90,12 +94,14 @@ npm run frontend:dev      # http://localhost:5173
 ## 4. Tests automatisés
 
 ```bash
-npm test            # 48 tests : règles métier, permissions, événements, réentrance
+npm test            # 64 tests : règles métier, permissions, événements, délais, réentrance
 npm run coverage    # couverture de code (optionnel)
 ```
 
-Les tests couvrent chaque règle métier RM01 à RM11, les montants (`changeEtherBalances`), les événements et deux attaques
-simulées par `contracts/mocks/MockActor.sol` : une tentative de réentrance et un destinataire qui refuse les ETH.
+Les tests couvrent chaque règle métier RM01 à RM13, les montants (`changeEtherBalances`), les événements, les bornes de
+saisie, les délais de soumission/validation et deux attaques simulées par `contracts/mocks/MockActor.sol` : une tentative
+de réentrance et un destinataire qui refuse les ETH. Un test vérifie aussi que `totalLocked` reste fiable même si des ETH
+sont forcés dans le contrat.
 
 ## 5. Conception et diagrammes
 
@@ -123,6 +129,7 @@ flowchart LR
     UC6(["Ouvrir un litige"]):::dispute
     UC7(["Trancher un litige"]):::dispute
     UC8(["Consulter le journal"]):::usecase
+    UC9(["Réclamer le paiement après délai"]):::usecase
   end
 
   C --> UC1
@@ -134,6 +141,7 @@ flowchart LR
   F --> UC3
   F --> UC6
   F --> UC8
+  F --> UC9
   A --> UC7
   A --> UC8
 ```
@@ -165,10 +173,17 @@ sequenceDiagram
   UI->>MM: acceptProject / submitWork
   MM->>SC: Transactions signées
   SC-->>UI: ProjectAccepted, WorkSubmitted
-  C->>UI: Valide la livraison
-  UI->>MM: approveWork(id)
-  MM->>SC: approveWork(id)
-  SC-->>F: Transfert des ETH (PaymentReleased)
+  alt Le client valide sous 7 jours
+    C->>UI: Valide la livraison
+    UI->>MM: approveWork(id)
+    MM->>SC: approveWork(id)
+    SC-->>F: Transfert des ETH (PaymentReleased)
+  else Client silencieux après 7 jours
+    F->>UI: Réclame le paiement
+    UI->>MM: claimPayment(id)
+    MM->>SC: claimPayment(id)
+    SC-->>F: Transfert des ETH (PaymentClaimed)
+  end
 ```
 
 ### 5.3. Séquence — scénario de litige
@@ -182,7 +197,7 @@ sequenceDiagram
   participant SC as TrustEscrow
   actor A as Arbitre
 
-  Note over C,F: Travail soumis (statut Submitted)
+  Note over C,F: Travail soumis, ou mission acceptée depuis plus de 7 jours sans soumission
   C->>SC: raiseDispute(id, motif)
   SC-->>SC: status = Disputed, disputedBy = client
   SC-->>F: DisputeRaised(id, client)
@@ -204,7 +219,8 @@ stateDiagram-v2
   Created --> Accepted: acceptProject (freelance)
   Created --> Cancelled: cancelProject (client)
   Accepted --> Submitted: submitWork (freelance)
-  Submitted --> Completed: approveWork (client)
+  Accepted --> Disputed: raiseDispute (client, après 7 j sans soumission)
+  Submitted --> Completed: approveWork (client) ou claimPayment (freelance, après 7 j)
   Submitted --> Disputed: raiseDispute (client/freelance)
   Disputed --> Completed: resolveDispute(true)
   Disputed --> Refunded: resolveDispute(false)
@@ -268,6 +284,8 @@ classDiagram
     +string description
     +string deliveryURI
     +uint256 createdAt
+    +uint256 acceptedAt
+    +uint256 submittedAt
     +address disputedBy
   }
   class Status {
@@ -283,13 +301,16 @@ classDiagram
   class TrustEscrow {
     +address arbitrator
     +uint256 projectCounter
+    +uint256 totalEscrowed
     +createProject()
     +acceptProject()
     +cancelProject()
     +submitWork()
     +approveWork()
+    +claimPayment()
     +raiseDispute()
     +resolveDispute()
+    +getTimeouts()
   }
   TrustEscrow "1" o-- "*" Project
   Project --> Status
@@ -316,31 +337,38 @@ uniquement son espace et les actions qu'il est réellement autorisé à effectue
 | **A. Paiement réussi** | Alice connectée crée une mission de 1 ETH pour Bob. Bob se connecte : la mission apparaît dans « Missions à réaliser », il accepte puis soumet. Alice se reconnecte et valide : Bob reçoit 1 ETH. |
 | **B. Permissions** | Alice crée une mission pour Bob. Charlie se connecte : la mission n'apparaît ni dans son espace client ni dans son espace freelance, et aucune action ne lui est proposée. Le contrat refuserait de toute façon l'appel (`onlyFreelancer`). Pour montrer le rejet on-chain, utilisez `npm run demo` ou Remix. |
 | **C. Litige** | Bob soumet le travail. Alice ouvre un litige depuis la mission. L'arbitre se connecte : le litige apparaît dans « Litiges à trancher » et il peut rembourser le client ou payer le freelance. |
+| **D. Délai de validation** | Bob soumet le travail puis le client reste silencieux. Après 7 jours, Bob peut réclamer le paiement via `claimPayment`. En local, le délai est simulé par `npm run demo` (`evm_increaseTime`). |
 
 ### En ligne de commande (preuve reproductible)
 
 ```bash
-npm run demo                 # scénarios A, B et C
-SCENARIO=B npm run demo      # un seul scénario (Windows PowerShell : $env:SCENARIO="B"; npm run demo)
+npm run demo                 # scénarios A, B, C et D
+SCENARIO=D npm run demo      # un seul scénario (Windows PowerShell : $env:SCENARIO="D"; npm run demo)
 ```
 
 ## 7. Le contrat en bref
 
 Machine à états : `Created → Accepted → Submitted → Completed`, avec les sorties `Cancelled` (avant acceptation),
-`Disputed → Completed | Refunded`. `Completed`, `Refunded` et `Cancelled` sont terminaux.
+`Disputed → Completed | Refunded`, et deux issues de délai : le client peut ouvrir un litige en `Accepted` si le freelance
+ne soumet rien après 7 jours ; le freelance peut réclamer le paiement en `Submitted` si le client ne valide pas après
+7 jours. `Completed`, `Refunded` et `Cancelled` sont terminaux.
 
 | Fonction | Qui | État requis | Effet |
 | --- | --- | --- | --- |
 | `createProject(freelancer, description)` payable | tout compte (devient client) | n/a | dépose les ETH, état `Created` |
-| `acceptProject(id)` | freelance désigné | `Created` | `Accepted` |
+| `acceptProject(id)` | freelance désigné | `Created` | `Accepted`, enregistre `acceptedAt` |
 | `cancelProject(id)` | client | `Created` | rembourse, `Cancelled` |
-| `submitWork(id, deliveryURI)` | freelance désigné | `Accepted` | `Submitted` |
+| `submitWork(id, deliveryURI)` | freelance désigné | `Accepted` | `Submitted`, enregistre `submittedAt` |
 | `approveWork(id)` | client | `Submitted` | paie le freelance, `Completed` |
-| `raiseDispute(id, reason)` | client ou freelance | `Submitted` | `Disputed` |
+| `claimPayment(id)` | freelance désigné | `Submitted` après 7 jours | paie le freelance, `Completed` |
+| `raiseDispute(id, reason)` | client ou freelance | `Submitted` ; ou client seul en `Accepted` après 7 jours | `Disputed` |
 | `resolveDispute(id, payFreelancer)` | arbitre | `Disputed` | paie le freelance (`Completed`) ou rembourse (`Refunded`) |
 
+Les délais sont des constantes publiques (`SUBMISSION_TIMEOUT`, `APPROVAL_TIMEOUT`, 7 jours) et sont exposés en lecture
+par `getTimeouts()` pour que l'interface affiche les bons messages.
+
 Événements : `ProjectCreated`, `ProjectAccepted`, `WorkSubmitted`, `DisputeRaised`, `DisputeResolved`,
-`PaymentReleased`, `ProjectRefunded`, `ProjectCancelled`.
+`PaymentReleased`, `PaymentClaimed`, `ProjectRefunded`, `ProjectCancelled`.
 
 ### Traçabilité des règles métier
 
@@ -353,18 +381,26 @@ Machine à états : `Created → Accepted → Submitted → Completed`, avec les
 | RM05 soumission par le freelance | `onlyFreelancer` + `Accepted` | submitWork |
 | RM06 validation par le client | `onlyClient` | « rejette un non-client » |
 | RM07 paiement unique | `inStatus` + statut modifié avant le transfert | « empêche le double paiement » |
-| RM08 litige client ou freelance | `raiseDispute` | raiseDispute |
+| RM08 litige client ou freelance | `raiseDispute` (`Submitted`, ou `Accepted` pour le client après le délai) | raiseDispute |
 | RM09 arbitre seul | `onlyArbitrator` | resolveDispute |
 | RM10 états terminaux | `inStatus` sur chaque fonction | tests « 2e annulation », « résoudre deux fois » |
 | RM11 fonds retirés selon les règles | aucun `receive`/`fallback`, aucune fonction de retrait libre | « refuse les ETH envoyés directement » |
+| RM12 délai de soumission | `acceptedAt + SUBMISSION_TIMEOUT` dans `raiseDispute` | « rejette un litige client avant le délai », « ... après le délai » |
+| RM13 délai de validation | `submittedAt + APPROVAL_TIMEOUT` dans `claimPayment` | tests `claimPayment` |
+| Bornes de saisie | longueurs maximales description 280, URI 512, motif 280 | tests « trop long » et « longueur maximale » |
 
-Ajout au cahier des charges : l'arbitre ne peut pas être client ni freelance d'une mission (conflit d'intérêts).
+Ajouts au cahier des charges : l'arbitre ne peut pas être client ni freelance d'une mission (conflit d'intérêts), et les
+délais de soumission/validation évitent qu'une partie silencieuse bloque indéfiniment les fonds.
 
 ## 8. Sécurité
 
 - Pattern **Checks-Effects-Interactions** : l'état est modifié avant tout transfert d'ETH.
 - `ReentrancyGuard` (OpenZeppelin) sur les fonctions qui envoient des ETH.
 - Transfert par `call` avec vérification du résultat (`Transfer failed`).
+- **Comptabilité interne** : `totalEscrowed` est mis à jour à chaque dépôt, paiement, remboursement ou annulation.
+  `totalLocked()` ne dépend pas du solde réel, donc des ETH forcés dans le contrat ne faussent pas les comptes.
+- **Bornes de saisie** : description ≤ 280 caractères, référence de livraison ≤ 512, motif de litige ≤ 280.
+- **Délais** : 7 jours pour la soumission, 7 jours pour la validation ; ils évitent les blocages unilatéraux.
 - Aucune donnée personnelle ni fichier sur la chaîne : seulement une description courte et une référence de livraison (`deliveryURI`).
 - Comptes et fonds de test uniquement. Le fichier `.env` est ignoré par Git.
 
@@ -378,15 +414,18 @@ TrustEscrow/
 ├── tests/TrustEscrow.test.js    tests Hardhat / Chai
 ├── scripts/
 │   ├── deploy.js                déploiement + export ABI vers le frontend
-│   └── demo.js                  scénarios A, B, C en ligne de commande
+│   └── demo.js                  scénarios A, B, C, D en ligne de commande
 ├── frontend/                    React + Vite + Ethers.js + React Router
 │   └── src/
 │       ├── services/blockchain.js   MetaMask, lecture/écriture, erreurs traduites
+│       ├── hooks/                   useWallet, useEscrowData, useTransaction, useToast
 │       ├── components/              Navbar, ProjectCard, StatusBadge, Lifecycle, EventLog, Toast,
-│       │                            NewMissionForm, ConnectPrompt
+│       │                            NewMissionForm, ConnectPrompt, ProjectDetails, ContractInfo,
+│       │                            AddressChip
 │       ├── pages/                   Landing, Explore, Dashboard, MissionDetail
 │       └── contracts/TrustEscrow.json  adresse + ABI (généré par deploy.js)
 ├── docs/                        diagrammes et documentation détaillée
+├── .github/workflows/ci.yml     compile + tests contrats et build frontend
 ├── hardhat.config.js
 └── .env.example                 variables Sepolia (optionnel)
 ```
@@ -407,16 +446,16 @@ Pour le frontend, définissez `VITE_RPC_URL` avec la même URL RPC.
 
 - L'arbitre est une adresse unique fixée au déploiement : la résolution des litiges est centralisée et il faut lui faire confiance.
 - Le contrat ne peut pas juger la qualité du travail ; il applique des règles, il ne vérifie pas la vérité de la livraison.
-- Un client silencieux peut bloquer un freelance : il n'y a pas de délai de validation automatique.
+- Les délais évitent le blocage unilatéral, mais le freelance doit réclamer lui-même son paiement (`claimPayment`) ; il n'y a pas de libération automatique sans transaction.
 - Si l'adresse d'un freelance est un contrat qui refuse les ETH, le paiement échoue ; il reste le litige pour débloquer les fonds.
 - Frais de gas à chaque opération ; description et motifs de litige visibles publiquement.
 - Une adresse mal saisie à la création désigne un mauvais freelance : le client peut seulement annuler avant acceptation.
 
 Améliorations possibles (hors périmètre de ce prototype) :
 
-- **Délai de validation automatique** : libération des fonds au freelance après une échéance si le client reste silencieux.
+- **Libération automatique par un keeper** : un service déclencherait `claimPayment` après l'échéance, sans action du freelance.
 - **Jalons (milestones)** : plusieurs paiements pour une même mission.
-- **Paiements en stablecoin** (ERC-20, ex. USDC) en plus de l'ETH.
+- **Paiements en stablecoin** (ERC-20, ex. USDC) en plus de l'ETH, si le besoin est confirmé.
 - **Arbitrage décentralisé** : plusieurs arbitres, staking et appel des décisions.
 - **Preuves de litige** : hash IPFS des échanges joints à la mission.
 - **Métadonnées et indexation** : indexeur (The Graph) et abonnements aux événements pour des mises à jour temps réel.

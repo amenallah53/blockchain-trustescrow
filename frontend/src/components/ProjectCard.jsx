@@ -23,7 +23,18 @@ function Party({ title, address, account }) {
  * du compte connecté et de l'état de la mission : un tiers ne voit aucune action.
  * `readOnly` force un affichage de consultation (page publique Explorer).
  */
-export default function ProjectCard({ project, account, arbitrator, busy, onAction, readOnly = false, showDetailLink = true }) {
+export default function ProjectCard({
+  project,
+  account,
+  arbitrator,
+  busy,
+  onAction,
+  readOnly = false,
+  showDetailLink = true,
+  submissionTimeout = 0,
+  approvalTimeout = 0,
+  now = Math.floor(Date.now() / 1000),
+}) {
   const [uri, setUri] = useState("");
   const [reason, setReason] = useState("");
 
@@ -33,13 +44,25 @@ export default function ProjectCard({ project, account, arbitrator, busy, onActi
   const isArbitrator = sameAddress(arbitrator, account);
   const can = (allowed) => !readOnly && !!account && allowed;
 
+  const submissionDeadline = project.acceptedAt ? project.acceptedAt + submissionTimeout : 0;
+  const approvalDeadline = project.submittedAt ? project.submittedAt + approvalTimeout : 0;
+  const canClientDisputeAccepted = isClient && status === STATUS.Accepted && now >= submissionDeadline;
+  const canDispute =
+    (isClient && status === STATUS.Submitted) ||
+    canClientDisputeAccepted ||
+    (isFreelancer && status === STATUS.Submitted);
+
   const showAccept = can(isFreelancer && status === STATUS.Created);
   const showCancel = can(isClient && status === STATUS.Created);
   const showSubmit = can(isFreelancer && status === STATUS.Accepted);
   const showApprove = can(isClient && status === STATUS.Submitted);
-  const showDispute = can((isClient || isFreelancer) && status === STATUS.Submitted);
+  const showDispute = can(canDispute);
   const showResolve = can(isArbitrator && status === STATUS.Disputed);
-  const anyAction = showAccept || showCancel || showSubmit || showApprove || showDispute || showResolve;
+  const showClaim = can(isFreelancer && status === STATUS.Submitted && now >= approvalDeadline);
+  const showAcceptedDisputeWait = !readOnly && isClient && status === STATUS.Accepted && !canClientDisputeAccepted;
+  const showClaimWait = !readOnly && isFreelancer && status === STATUS.Submitted && !showClaim;
+  const anyAction =
+    showAccept || showCancel || showSubmit || showApprove || showDispute || showResolve || showClaim;
 
   const disabled = busy;
 
@@ -82,6 +105,16 @@ export default function ProjectCard({ project, account, arbitrator, busy, onActi
       )}
       {status === STATUS.Disputed && project.disputedBy && (
         <p className="notice notice-alert">Litige ouvert par {labelFor(project.disputedBy)}. L'arbitre doit trancher.</p>
+      )}
+      {showAcceptedDisputeWait && (
+        <p className="notice">
+          Si le freelance ne soumet rien, vous pourrez ouvrir un litige après le délai de soumission.
+        </p>
+      )}
+      {showClaimWait && (
+        <p className="notice">
+          Si le client ne répond pas, vous pourrez réclamer le paiement après le délai de validation.
+        </p>
       )}
 
       {anyAction && (
@@ -133,6 +166,11 @@ export default function ProjectCard({ project, account, arbitrator, busy, onActi
             {showApprove && (
               <button className="btn btn-primary" disabled={disabled} onClick={() => onAction("approveWork", [id], "Validation et paiement")}>
                 Valider et payer le freelance
+              </button>
+            )}
+            {showClaim && (
+              <button className="btn btn-primary" disabled={disabled} onClick={() => onAction("claimPayment", [id], "Réclamation du paiement")}>
+                Réclamer le paiement
               </button>
             )}
             {showDispute && (

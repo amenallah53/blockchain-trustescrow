@@ -1,6 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
-const { loadFixture } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
+const { loadFixture, time } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
 
 const Status = {
   Created: 0n,
@@ -14,6 +14,12 @@ const Status = {
 
 const ONE_ETH = ethers.parseEther("1");
 const DELIVERY = "ipfs://QmTestDelivery";
+
+const SUBMISSION_TIMEOUT = 7 * 24 * 60 * 60;
+const APPROVAL_TIMEOUT = 7 * 24 * 60 * 60;
+const MAX_DESCRIPTION_LENGTH = 280;
+const MAX_URI_LENGTH = 512;
+const MAX_REASON_LENGTH = 280;
 
 async function deployFixture() {
   // Comptes de test : arbitre, Alice (client), Bob (freelance), Charlie (intrus)
@@ -121,6 +127,21 @@ describe("TrustEscrow", function () {
       await expect(escrow.connect(alice).createProject(bob.address, "", { value: 1 })).to.be.revertedWith(
         "Description required"
       );
+    });
+
+    it("rejette une description trop longue", async function () {
+      const { escrow, alice, bob } = await loadFixture(deployFixture);
+      const description = "a".repeat(MAX_DESCRIPTION_LENGTH + 1);
+      await expect(escrow.connect(alice).createProject(bob.address, description, { value: 1 })).to.be.revertedWith(
+        "Description too long"
+      );
+    });
+
+    it("accepte une description à la longueur maximale", async function () {
+      const { escrow, alice, bob } = await loadFixture(deployFixture);
+      const description = "a".repeat(MAX_DESCRIPTION_LENGTH);
+      await escrow.connect(alice).createProject(bob.address, description, { value: 1 });
+      expect((await escrow.getProject(1)).description).to.equal(description);
     });
 
     it("interdit à l'arbitre d'être client ou freelance", async function () {
@@ -235,6 +256,19 @@ describe("TrustEscrow", function () {
       await expect(escrow.connect(bob).submitWork(1, "")).to.be.revertedWith("Delivery URI required");
     });
 
+    it("rejette une référence de livraison trop longue", async function () {
+      const { escrow, bob } = await loadFixture(acceptedFixture);
+      const uri = "a".repeat(MAX_URI_LENGTH + 1);
+      await expect(escrow.connect(bob).submitWork(1, uri)).to.be.revertedWith("Delivery URI too long");
+    });
+
+    it("accepte une référence de livraison à la longueur maximale", async function () {
+      const { escrow, bob } = await loadFixture(acceptedFixture);
+      const uri = "a".repeat(MAX_URI_LENGTH);
+      await escrow.connect(bob).submitWork(1, uri);
+      expect((await escrow.getProject(1)).deliveryURI).to.equal(uri);
+    });
+
     it("rejette une double soumission", async function () {
       const { escrow, bob } = await loadFixture(submittedFixture);
       await expect(escrow.connect(bob).submitWork(1, DELIVERY)).to.be.revertedWith("Invalid status");
@@ -287,6 +321,62 @@ describe("TrustEscrow", function () {
   });
 
   // ------------------------------------------------------------------
+  describe("claimPayment (RM13 - délai de validation)", function () {
+    it("rejette une réclamation avant le délai", async function () {
+      const { escrow, bob } = await loadFixture(submittedFixture);
+      await expect(escrow.connect(bob).claimPayment(1)).to.be.revertedWith("Approval timeout not reached");
+    });
+
+    it("le freelance réclame le paiement après le délai", async function () {
+      const { escrow, bob } = await loadFixture(submittedFixture);
+      await time.increase(APPROVAL_TIMEOUT);
+      const tx = escrow.connect(bob).claimPayment(1);
+      await expect(tx).to.emit(escrow, "PaymentClaimed").withArgs(1, bob.address, ONE_ETH);
+      await expect(tx).to.changeEtherBalances([bob, escrow], [ONE_ETH, -ONE_ETH]);
+      expect((await escrow.getProject(1)).status).to.equal(Status.Completed);
+      expect(await escrow.totalLocked()).to.equal(0n);
+    });
+
+    it("rejette un non-freelance", async function () {
+      const { escrow, alice, charlie, arbitrator } = await loadFixture(submittedFixture);
+      await time.increase(APPROVAL_TIMEOUT);
+      for (const s of [alice, charlie, arbitrator]) {
+        await expect(escrow.connect(s).claimPayment(1)).to.be.revertedWith("Only designated freelancer");
+      }
+    });
+
+    it("rejette une réclamation si le client a déjà validé", async function () {
+      const { escrow, alice, bob } = await loadFixture(submittedFixture);
+      await escrow.connect(alice).approveWork(1);
+      await time.increase(APPROVAL_TIMEOUT);
+      await expect(escrow.connect(bob).claimPayment(1)).to.be.revertedWith("Invalid status");
+    });
+
+    it("rejette une réclamation si un litige est ouvert", async function () {
+      const { escrow, alice, bob } = await loadFixture(submittedFixture);
+      await escrow.connect(alice).raiseDispute(1, "x");
+      await time.increase(APPROVAL_TIMEOUT);
+      await expect(escrow.connect(bob).claimPayment(1)).to.be.revertedWith("Invalid status");
+    });
+
+    it("annule la transaction si le destinataire refuse les ETH", async function () {
+      const { escrow, alice } = await loadFixture(deployFixture);
+      const actor = await (await ethers.getContractFactory("MockActor")).deploy();
+      const escrowAddr = await escrow.getAddress();
+      await escrow.connect(alice).createProject(await actor.getAddress(), "Contract freelancer", { value: ONE_ETH });
+      await actor.execute(escrowAddr, escrow.interface.encodeFunctionData("acceptProject", [1]));
+      await actor.execute(escrowAddr, escrow.interface.encodeFunctionData("submitWork", [1, DELIVERY]));
+      await actor.setRejectEther(true);
+      await time.increase(APPROVAL_TIMEOUT);
+      await expect(actor.execute(escrowAddr, escrow.interface.encodeFunctionData("claimPayment", [1]))).to.be.revertedWith(
+        "Transfer failed"
+      );
+      expect((await escrow.getProject(1)).status).to.equal(Status.Submitted);
+      expect(await escrow.totalLocked()).to.equal(ONE_ETH);
+    });
+  });
+
+  // ------------------------------------------------------------------
   describe("raiseDispute (RM08)", function () {
     it("le client peut ouvrir un litige", async function () {
       const { escrow, alice } = await loadFixture(submittedFixture);
@@ -310,9 +400,46 @@ describe("TrustEscrow", function () {
       await expect(escrow.connect(arbitrator).raiseDispute(1, "x")).to.be.revertedWith("Only a party can dispute");
     });
 
-    it("rejette un litige si le travail n'est pas soumis", async function () {
+    it("rejette un litige du freelance avant soumission", async function () {
+      const { escrow, bob } = await loadFixture(acceptedFixture);
+      await expect(escrow.connect(bob).raiseDispute(1, "x")).to.be.revertedWith(
+        "Only client can dispute before submission"
+      );
+    });
+
+    it("rejette un litige client avant le délai de soumission", async function () {
       const { escrow, alice } = await loadFixture(acceptedFixture);
-      await expect(escrow.connect(alice).raiseDispute(1, "x")).to.be.revertedWith("Invalid status");
+      await expect(escrow.connect(alice).raiseDispute(1, "x")).to.be.revertedWith("Submission timeout not reached");
+    });
+
+    it("le client peut ouvrir un litige après le délai de soumission", async function () {
+      const { escrow, alice, arbitrator } = await loadFixture(acceptedFixture);
+      await time.increase(SUBMISSION_TIMEOUT);
+      await expect(escrow.connect(alice).raiseDispute(1, "Freelancer never delivered"))
+        .to.emit(escrow, "DisputeRaised")
+        .withArgs(1, alice.address, "Freelancer never delivered");
+      const p = await escrow.getProject(1);
+      expect(p.status).to.equal(Status.Disputed);
+      expect(p.disputedBy).to.equal(alice.address);
+      await expect(escrow.connect(arbitrator).resolveDispute(1, false)).to.changeEtherBalance(alice, ONE_ETH);
+    });
+
+    it("rejette un motif vide", async function () {
+      const { escrow, alice } = await loadFixture(submittedFixture);
+      await expect(escrow.connect(alice).raiseDispute(1, "")).to.be.revertedWith("Reason required");
+    });
+
+    it("rejette un motif trop long", async function () {
+      const { escrow, alice } = await loadFixture(submittedFixture);
+      const reason = "a".repeat(MAX_REASON_LENGTH + 1);
+      await expect(escrow.connect(alice).raiseDispute(1, reason)).to.be.revertedWith("Reason too long");
+    });
+
+    it("accepte un motif à la longueur maximale", async function () {
+      const { escrow, alice } = await loadFixture(submittedFixture);
+      const reason = "a".repeat(MAX_REASON_LENGTH);
+      await escrow.connect(alice).raiseDispute(1, reason);
+      expect((await escrow.getProject(1)).status).to.equal(Status.Disputed);
     });
 
     it("rejette un litige sur une mission terminée (RM10)", async function () {
@@ -449,6 +576,16 @@ describe("TrustEscrow", function () {
       await escrow.connect(bob).raiseDispute(3, "x");
       await escrow.connect(arbitrator).resolveDispute(3, true);
       expect(await escrow.totalLocked()).to.equal(0n);
+    });
+
+    it("totalLocked reste fiable même si des ETH sont forcés dans le contrat", async function () {
+      const { escrow } = await loadFixture(createdFixture);
+      const escrowAddr = await escrow.getAddress();
+      const before = await ethers.provider.getBalance(escrowAddr);
+      await ethers.provider.send("hardhat_setBalance", [escrowAddr, ethers.toBeHex(before + ONE_ETH)]);
+
+      expect(await escrow.totalLocked()).to.equal(ONE_ETH);
+      expect(await ethers.provider.getBalance(escrowAddr)).to.equal(before + ONE_ETH);
     });
   });
 });

@@ -1,5 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import ProjectCard from "../components/ProjectCard.jsx";
+import ProjectDetails from "../components/ProjectDetails.jsx";
+import EventLog from "../components/EventLog.jsx";
 
 export default function MissionDetail({ data, wallet, busy, onAction }) {
   const { id } = useParams();
@@ -18,6 +20,8 @@ export default function MissionDetail({ data, wallet, busy, onAction }) {
       </main>
     );
   }
+
+  const projectEvents = data.events.filter((e) => e.args && Number(e.args.id) === project.id);
 
   return (
     <main className="page">
@@ -38,7 +42,22 @@ export default function MissionDetail({ data, wallet, busy, onAction }) {
         busy={busy}
         onAction={onAction}
         showDetailLink={false}
+        submissionTimeout={data.submissionTimeout}
+        approvalTimeout={data.approvalTimeout}
+        now={data.now}
       />
+
+      <ProjectDetails project={project} arbitrator={data.arbitrator} events={projectEvents} />
+
+      <section className="panel" aria-labelledby="mission-events-title">
+        <div className="panel-head">
+          <div>
+            <h2 id="mission-events-title">Événements de la mission</h2>
+            <p className="panel-sub">Historique on-chain de cette mission.</p>
+          </div>
+        </div>
+        <EventLog events={projectEvents} />
+      </section>
     </main>
   );
 }

@@ -66,6 +66,9 @@ export default function Explore({ data, wallet }) {
                 busy={false}
                 onAction={() => {}}
                 readOnly
+                submissionTimeout={data.submissionTimeout}
+                approvalTimeout={data.approvalTimeout}
+                now={data.now}
               />
             ))}
           </div>

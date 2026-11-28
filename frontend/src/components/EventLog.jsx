@@ -15,6 +15,8 @@ function describe(e) {
       return `Mission #${a.id} : l'arbitre ${a.freelancerPaid ? "donne raison au freelance" : "donne raison au client"}.`;
     case "PaymentReleased":
       return `Mission #${a.id} : ${formatEth(a.amount)} ETH versés à ${labelFor(a.freelancer)}.`;
+    case "PaymentClaimed":
+      return `Mission #${a.id} : paiement réclamé par ${labelFor(a.freelancer)} après le délai de validation (${formatEth(a.amount)} ETH).`;
     case "ProjectRefunded":
       return `Mission #${a.id} : ${formatEth(a.amount)} ETH remboursés à ${labelFor(a.client)}.`;
     case "ProjectCancelled":

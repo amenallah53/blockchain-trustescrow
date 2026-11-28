@@ -1,12 +1,18 @@
-// Rejoue en ligne de commande les 3 scénarios de la soutenance sur le contrat déployé.
-//   SCENARIO=A|B|C|all  npm run demo      (par défaut : all)
+// Rejoue en ligne de commande les 4 scénarios de la soutenance sur le contrat déployé.
+//   SCENARIO=A|B|C|D|all  npm run demo      (par défaut : all)
 // Comptes Hardhat : #0 arbitre, #1 Alice (client), #2 Bob (freelance), #3 Charlie (intrus)
 const fs = require("fs");
 const path = require("path");
 const hre = require("hardhat");
 
 const STATUS = ["Created", "Accepted", "Submitted", "Disputed", "Completed", "Refunded", "Cancelled"];
+const APPROVAL_TIMEOUT = 7 * 24 * 60 * 60;
 const eth = (v) => hre.ethers.formatEther(v);
+
+async function increaseTime(seconds) {
+  await hre.network.provider.send("evm_increaseTime", [seconds]);
+  await hre.network.provider.send("evm_mine");
+}
 
 function reason(err) {
   const msg = err.reason || err.shortMessage || err.message || String(err);
@@ -78,6 +84,25 @@ async function scenarioC(escrow, arbitrator, alice, bob, charlie) {
   console.log(`   ↳ Alice a récupéré ${eth(after - before)} ETH`);
 }
 
+async function scenarioD(escrow, alice, bob) {
+  console.log("\n=== Scénario D : paiement réclamé après le délai de validation ===");
+  await step(
+    "Alice crée une mission de 1 ETH pour Bob",
+    escrow.connect(alice).createProject(bob.address, "Maintenance mensuelle", { value: hre.ethers.parseEther("1") })
+  );
+  const id = await escrow.projectCounter();
+  await step("Bob accepte", escrow.connect(bob).acceptProject(id));
+  await step("Bob soumet le travail", escrow.connect(bob).submitWork(id, "https://example.com/maintenance"));
+  await expectRevert("Bob réclame le paiement avant le délai", escrow.connect(bob).claimPayment(id));
+  await increaseTime(APPROVAL_TIMEOUT + 1);
+  console.log("   ↳ Délai de validation écoulé (7 jours simulés)");
+  const before = await hre.ethers.provider.getBalance(bob.address);
+  await step("Bob réclame le paiement", escrow.connect(bob).claimPayment(id));
+  await status(escrow, id);
+  const after = await hre.ethers.provider.getBalance(bob.address);
+  console.log(`   ↳ Solde de Bob : +${eth(after - before)} ETH (hors gas)`);
+}
+
 async function main() {
   const file = path.join(__dirname, "..", "frontend", "src", "contracts", "TrustEscrow.json");
   if (!fs.existsSync(file)) throw new Error("Déployez d'abord le contrat : npm run deploy:local");
@@ -93,6 +118,7 @@ async function main() {
   if (which === "A" || which === "ALL") await scenarioA(escrow, alice, bob);
   if (which === "B" || which === "ALL") await scenarioB(escrow, alice, bob, charlie);
   if (which === "C" || which === "ALL") await scenarioC(escrow, arbitrator, alice, bob, charlie);
+  if (which === "D" || which === "ALL") await scenarioD(escrow, alice, bob);
   console.log("\nTerminé. Ouvrez le frontend pour voir les missions et le journal d'événements.");
 }
 

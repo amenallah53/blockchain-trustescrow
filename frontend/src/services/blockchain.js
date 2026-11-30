@@ -181,17 +181,20 @@ function normalizeProject(p) {
     createdAt: Number(p.createdAt),
     acceptedAt: Number(p.acceptedAt),
     submittedAt: Number(p.submittedAt),
+    acceptanceDeadline: Number(p.acceptanceDeadline),
+    clientDeposit: p.clientDeposit,
+    freelancerDeposit: p.freelancerDeposit,
+    arbitrationConsumed: p.arbitrationConsumed,
+    arbitrationRefunded: p.arbitrationRefunded,
     disputedBy: p.disputedBy,
   };
 }
 
 export async function loadAll() {
   const c = readContract();
-  const [counter, arbitrator, locked, timeouts, block] = await Promise.all([
-    c.projectCounter(),
-    c.arbitrator(),
-    c.totalLocked(),
-    c.getTimeouts(),
+  const [counter, arbitrator, locked, timeouts, arbitrationDeposit, acceptanceTimeout, arbitrationTotal, block] = await Promise.all([
+    c.projectCounter(), c.arbitrator(), c.totalLocked(), c.getTimeouts(),
+    c.getArbitrationDeposit(), c.getAcceptanceTimeout(), c.totalArbitrationDeposits(),
     readProvider.getBlock("latest"),
   ]);
   const [submissionTimeout, approvalTimeout] = timeouts;
@@ -204,6 +207,9 @@ export async function loadAll() {
     locked,
     submissionTimeout: Number(submissionTimeout),
     approvalTimeout: Number(approvalTimeout),
+    acceptanceTimeout: Number(acceptanceTimeout),
+    arbitrationDeposit,
+    arbitrationTotal,
     now: Number(block?.timestamp ?? Math.floor(Date.now() / 1000)),
     events,
   };
@@ -318,4 +324,35 @@ export function explainError(err) {
   if (/invalid (address|ENS)|bad address/i.test(haystack)) return "Adresse Ethereum invalide.";
   if (/insufficient funds/i.test(haystack)) return "Fonds insuffisants sur ce compte pour payer le montant et le gas.";
   return `Erreur : ${err?.shortMessage || err?.error?.message || err?.message || "transaction impossible"}`;
+}
+
+/** Charge un instantané des contrats déployés sur la vraie blockchain (pour la démo). */
+export async function loadDemoSnapshot() {
+  const c = readContract();
+  const accounts = [
+    ["Alice", "Client", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
+    ["Bob", "Freelance", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"],
+    ["Juror 1", "Volunteer", "0x90F79bf6EB2c4f870365E785982E1f101E93b906"],
+    ["Juror 2", "Volunteer", "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"],
+    ["Juror 3", "Volunteer", "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"],
+    ["Juror 4", "Volunteer", "0x976EA74026E726554dB657fA54763abd0C3a0aa9"],
+    ["Juror 5", "Volunteer", "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"],
+  ];
+  const participants = await Promise.all(accounts.map(async ([name, role, address]) => ({
+    name, role, address,
+    balance: await readProvider.getBalance(address),
+    withdrawable: await c.withdrawalBalanceOf(address),
+  })));
+  const counter = Number(await c.projectCounter());
+  const projects = [];
+  for (let id = 1; id <= counter; id++) projects.push(normalizeProject(await c.getProject(id)));
+  const matching = projects.filter((p) => p.description === "Develop a responsive company website");
+  return {
+    participants,
+    normal: matching.find((p) => p.status === 4) || null,
+    dispute: matching.find((p) => p.status === 3 || p.status === 5) || null,
+    locked: await c.totalLocked(),
+    reserve: await c.totalArbitrationDeposits(),
+    events: await loadEvents(),
+  };
 }

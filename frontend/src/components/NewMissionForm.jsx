@@ -50,6 +50,7 @@ export default function NewMissionForm({ onCreate, busy }) {
           required
         />
       </label>
+      <p className="notice">Paiement de mission + dépôt d'arbitrage remboursable de 0.025 ETH. Le dépôt est consommé uniquement si un litige est ouvert.</p>
       <div className="form-submit">
         <button className="btn btn-primary" type="submit" disabled={busy}>
           Créer et déposer

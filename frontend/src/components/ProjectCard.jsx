@@ -46,13 +46,14 @@ export default function ProjectCard({
 
   const submissionDeadline = project.acceptedAt ? project.acceptedAt + submissionTimeout : 0;
   const approvalDeadline = project.submittedAt ? project.submittedAt + approvalTimeout : 0;
+  const acceptDeadlineExpired = status === STATUS.Created && now >= project.acceptanceDeadline;
   const canClientDisputeAccepted = isClient && status === STATUS.Accepted && now >= submissionDeadline;
   const canDispute =
     (isClient && status === STATUS.Submitted) ||
     canClientDisputeAccepted ||
     (isFreelancer && status === STATUS.Submitted);
 
-  const showAccept = can(isFreelancer && status === STATUS.Created);
+  const showAccept = can(isFreelancer && status === STATUS.Created && !acceptDeadlineExpired);
   const showCancel = can(isClient && status === STATUS.Created);
   const showSubmit = can(isFreelancer && status === STATUS.Accepted);
   const showApprove = can(isClient && status === STATUS.Submitted);
@@ -61,8 +62,9 @@ export default function ProjectCard({
   const showClaim = can(isFreelancer && status === STATUS.Submitted && now >= approvalDeadline);
   const showAcceptedDisputeWait = !readOnly && isClient && status === STATUS.Accepted && !canClientDisputeAccepted;
   const showClaimWait = !readOnly && isFreelancer && status === STATUS.Submitted && !showClaim;
+  const showTimeoutRefund = can(status === STATUS.Created && acceptDeadlineExpired);
   const anyAction =
-    showAccept || showCancel || showSubmit || showApprove || showDispute || showResolve || showClaim;
+    showAccept || showCancel || showTimeoutRefund || showSubmit || showApprove || showDispute || showResolve || showClaim;
 
   const disabled = busy;
 
@@ -94,7 +96,16 @@ export default function ProjectCard({
             {TERMINAL.includes(status) ? (status === STATUS.Completed ? "versés au freelance" : "rendus au client") : "bloqués dans le contrat"}
           </span>
         </div>
+        <div className="amount" aria-label="Dépôt d'arbitrage">
+          <span className="amount-value">{formatEth(project.clientDeposit || 25000000000000000n)}</span>
+          <span className="amount-unit">ETH dépôt</span>
+          <span className="amount-note">{project.arbitrationConsumed ? "réserve consommée" : project.arbitrationRefunded ? "dépôts remboursés" : "remboursable sans litige"}</span>
+        </div>
       </div>
+
+      {status === STATUS.Created && (
+        <p className="notice">Acceptation possible jusqu'au {project.acceptanceDeadline ? new Date(project.acceptanceDeadline * 1000).toLocaleString("fr-FR") : "—"}. Le freelance doit envoyer 0.025 ETH.</p>
+      )}
 
       <Lifecycle status={status} />
 
@@ -144,8 +155,8 @@ export default function ProjectCard({
 
           <div className="button-row">
             {showAccept && (
-              <button className="btn btn-primary" disabled={disabled} onClick={() => onAction("acceptProject", [id], "Acceptation de la mission")}>
-                Accepter la mission
+              <button className="btn btn-primary" disabled={disabled} onClick={() => onAction("acceptProject", [id], "Acceptation de la mission", 25000000000000000n)}>
+                Accepter avec 0.025 ETH
               </button>
             )}
             {showCancel && (
@@ -192,6 +203,9 @@ export default function ProjectCard({
                   Rembourser le client
                 </button>
               </>
+            )}
+            {showTimeoutRefund && (
+              <button className="btn btn-ghost" disabled={disabled} onClick={() => onAction("refundUnacceptedProject", [id], "Remboursement après expiration")}>Remboursement expiration</button>
             )}
           </div>
         </div>

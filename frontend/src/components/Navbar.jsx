@@ -17,9 +17,14 @@ export default function Navbar({ wallet, role, onConnect, onSwitchNetwork }) {
             Explorer
           </NavLink>
           {wallet.account && (
-            <NavLink to="/app" className={({ isActive }) => `nav-link${isActive ? " nav-link-active" : ""}`}>
-              Tableau de bord
-            </NavLink>
+            <>
+              <NavLink to="/app" className={({ isActive }) => `nav-link${isActive ? " nav-link-active" : ""}`}>
+                Tableau de bord
+              </NavLink>
+              <NavLink to="/app/poc-dashboard" className={({ isActive }) => `nav-link${isActive ? " nav-link-active" : ""}`}>
+                PoC Soutenance
+              </NavLink>
+            </>
           )}
         </nav>
 

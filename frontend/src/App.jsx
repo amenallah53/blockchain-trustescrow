@@ -19,6 +19,7 @@ import Landing from "./pages/Landing.jsx";
 import Explore from "./pages/Explore.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import MissionDetail from "./pages/MissionDetail.jsx";
+import PocDashboard from "./pages/PocDashboard.jsx";
 
 function roleLabel(roles) {
   if (!roles) return "";
@@ -35,7 +36,7 @@ export default function App() {
   const { data, loadError, refresh } = useEscrowData();
   const { busy, run } = useTransaction(wallet, refresh, show);
 
-  const handleAction = (method, args, label) => run(label, method, args);
+  const handleAction = (method, args, label, value) => run(label, method, args, value);
 
   const handleCreate = ({ freelancer, amount, description }, onDone) => {
     const address = (freelancer || "").trim();
@@ -70,7 +71,8 @@ export default function App() {
       return;
     }
 
-    run("Création de la mission", "createProject", [address, text], value, onDone);
+    const deposit = data.arbitrationDeposit || 25000000000000000n;
+    run("Création de la mission", "createProject", [address, text, value], value + deposit, onDone);
   };
 
   const roles = useMemo(
@@ -121,6 +123,7 @@ export default function App() {
         <Route path="/explore" element={<Explore data={data} wallet={wallet} />} />
         <Route path="/app" element={<Dashboard {...pageProps} />} />
         <Route path="/app/mission/:id" element={<MissionDetail {...pageProps} />} />
+        <Route path="/app/poc-dashboard" element={<PocDashboard {...pageProps} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 

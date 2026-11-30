@@ -1100,3 +1100,18 @@ code {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- PoC presentation dashboard ---------- */
+.poc-page { max-width: 1200px; }
+.poc-scenario { display: flex; flex-direction: column; gap: 1rem; }
+.poc-participants { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 0.6rem; }
+.poc-person { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.75rem; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.poc-person span, .poc-person small { color: var(--ink-soft); }
+.poc-lifecycle { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.poc-step { padding: 0.45rem 0.75rem; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-soft); background: var(--surface); }
+.poc-step-active { background: var(--vault); color: #fff; border-color: var(--vault); }
+.poc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.65rem; }
+.poc-grid > div { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.85rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.poc-timeline { display: grid; gap: 0.5rem; }
+.poc-event { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(180px, 1fr) minmax(130px, 1fr); gap: 0.5rem; align-items: center; padding: 0.65rem; background: var(--surface-2); border-left: 4px solid var(--vault); }
+.poc-event a { color: var(--blue); font-family: monospace; }

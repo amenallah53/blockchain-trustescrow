@@ -461,3 +461,21 @@ Améliorations possibles (hors périmètre de ce prototype) :
 - **Métadonnées et indexation** : indexeur (The Graph) et abonnements aux événements pour des mises à jour temps réel.
 
 Voir `docs/README.md` pour la documentation détaillée et les diagrammes.
+
+### Dépôts d'arbitrage
+
+- Alice envoie `paiement du projet + 0.025 ETH` à la création.
+- Bob envoie exactement `0.025 ETH` avec `acceptProject` avant l'échéance de sept jours.
+- Sans litige, les deux dépôts sont crédités au retrait des parties.
+- Avec litige, la réserve de `0.05 ETH` est consommée séparément du paiement escrow.
+- Cinq jurés peuvent être sélectionnés, voter avec commit/reveal, puis recevoir jusqu'à `0.01 ETH` chacun via les soldes de retrait.
+- Les montants non distribués sont rendus aux parties. La sélection locale n'est pas une solution de hasard vérifiable prête pour la production.
+
+### Délai d'acceptation
+
+- `acceptanceDeadline = block.timestamp + 7 days`.
+- Accepter à l'échéance ou après est refusé.
+- `refundUnacceptedProject(id)` est permissionless après l'échéance.
+- Alice peut annuler avant acceptation avec `cancelProject(id)`.
+
+- L'arbitre reste une adresse unique fixée au déploiement : la résolution des litiges est centralisée et il faut lui faire confiance.

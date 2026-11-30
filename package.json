@@ -10,6 +10,8 @@
     "node": "hardhat node",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
     "demo": "hardhat run scripts/demo.js --network localhost",
+    "demo:normal": "hardhat run scripts/demo/normal-flow.js --network localhost",
+    "demo:dispute": "hardhat run scripts/demo/dispute-flow.js --network localhost",
     "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
     "frontend:install": "npm --prefix frontend install",
     "frontend:dev": "npm --prefix frontend run dev",

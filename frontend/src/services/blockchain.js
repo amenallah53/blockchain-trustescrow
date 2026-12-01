@@ -296,15 +296,6 @@ export function explainError(err) {
   if (err.message === "NO_ACCOUNT") return "Aucun compte autorisé. Ouvrez MetaMask et connectez un compte.";
   if (err.message === "WRONG_NETWORK") return "Votre portefeuille n'est pas sur le réseau du contrat.";
 
-  const code = errorCode(err);
-  if (code === 4001 || code === "ACTION_REJECTED") return "Transaction refusée dans MetaMask.";
-  if (code === 4100) {
-    return "MetaMask n'autorise pas ce compte pour cette action. Sélectionnez le bon compte, puis reconnectez le portefeuille.";
-  }
-  if (code === -32603) {
-    return "MetaMask a rencontré une erreur interne. Vérifiez le compte et le réseau sélectionnés, puis réessayez.";
-  }
-
   const haystack = [
     err?.reason,
     err?.revert?.args?.[0],
@@ -317,6 +308,19 @@ export function explainError(err) {
   ]
     .filter(Boolean)
     .join(" | ");
+
+  if (/nonce too high/i.test(haystack)) {
+    return "MetaMask utilise un nonce périmé pour Hardhat Local. Dans MetaMask, ouvrez Paramètres > Avancé > Effacer les données d'activité pour ce réseau, puis reconnectez le portefeuille et réessayez.";
+  }
+
+  const code = errorCode(err);
+  if (code === 4001 || code === "ACTION_REJECTED") return "Transaction refusée dans MetaMask.";
+  if (code === 4100) {
+    return "MetaMask n'autorise pas ce compte pour cette action. Sélectionnez le bon compte, puis reconnectez le portefeuille.";
+  }
+  if (code === -32603) {
+    return "MetaMask a rencontré une erreur interne. Vérifiez le compte et le réseau sélectionnés, puis réessayez.";
+  }
 
   for (const [key, text] of Object.entries(REVERT_MESSAGES)) {
     if (haystack.includes(key)) return text;

@@ -3,7 +3,7 @@
   "chainId": 31337,
   "network": "localhost",
   "arbitrator": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
-  "deployedAt": "2026-11-30T13:51:48.457Z",
+  "deployedAt": "2026-12-01T14:23:20.572Z",
   "abi": [
     {
       "inputs": [

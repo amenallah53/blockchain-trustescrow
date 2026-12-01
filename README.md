@@ -73,8 +73,10 @@ npm run deploy:local
 npm run frontend:dev      # http://localhost:5173
 ```
 
-> **À refaire après chaque redémarrage du nœud** : `npm run deploy:local`, puis recharger la page.
-> Si MetaMask signale une erreur de nonce : Paramètres > Avancé > « Effacer les données d'activité ».
+> Après chaque redémarrage du nœud, redéployez avec `npm run deploy:local`, puis rechargez la page.
+> Le nœud local repart avec des nonces à zéro. Si MetaMask affiche « Nonce too high », effacez
+> les données d'activité du compte sur *Hardhat Local* dans **Paramètres > Avancé > Effacer les données d'activité**,
+> puis reconnectez le portefeuille. Cela synchronise le nonce MetaMask avec le nœud redémarré.
 
 ### Configurer MetaMask
 
